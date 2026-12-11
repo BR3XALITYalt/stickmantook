@@ -8,8 +8,7 @@ typedef short i16;
 
 #define LEVEL_COUNT 6
 #define MAX_HOOKS 5
-#define HOOK_RANGE 110
-#define MAX_PLATFORMS 3
+#define MAX_PLATFORMS 32
 #define MAX_HAZARDS 2
 #define ROPE_SEGMENTS 48
 #define SAVE_PATH "/user/hookrun.sav"
@@ -25,7 +24,7 @@ typedef short i16;
 #define POSE_HOOKED2 3
 #define POSE_BALL 4
 #define POSE_VICTORY 5
-#define CAMERA_ANCHOR 85
+#define CAMERA_ANCHOR (SCREEN_W / 2)
 #define TIMER_PERIOD 33
 #define HOOKRUN_IMG_SET_ZOOM(o,z) F(0x2c290f4c, void, (lv_obj_t *, u16))(o, z)
 #define HOOKRUN_IMG_SET_PIVOT(o,x,y) F(0x2c290e60, void, (lv_obj_t *, i32, i32))(o, x, y)
@@ -38,7 +37,7 @@ typedef struct { i16 x, y; } HookPoint;
 typedef struct { i16 x, y, w, h; } RectSpec;
 typedef struct {
     i16 start_x, start_y, goal_x, goal_y;
-    u8 hook_count, platform_count, hazard_count, reserved;
+    u8 hook_count, platform_count, hazard_count, background_id;
     HookPoint hooks[MAX_HOOKS];
     RectSpec platforms[MAX_PLATFORMS];
     RectSpec hazards[MAX_HAZARDS];
@@ -66,31 +65,35 @@ typedef struct {
 } HookRun;
 
 /* Six deliberately small, hand-authored courses. Coordinates are watch pixels. */
+/* Original START000-START005 level records. Source coordinates are
+ * height-normalized; 402 pixels represent one source world unit. */
 static const LevelSpec LEVELS[LEVEL_COUNT] = {
-    {28,280,425,280,3,2,0,0,
-     {{95,200},{220,160},{345,170},{0,0},{0,0}},
-     {{0,326,78,12},{390,326,90,12},{0,0,0,0}},
+    {41,122,265,201,1,6,0,0,
+     {{186,56}},
+     {{207,339,60,16},{7,211,60,16},{-6,339,60,16},{48,339,60,16},{101,339,60,16},{154,339,60,16}},
      {{0,0,0,0},{0,0,0,0}}},
-    {28,280,510,280,4,2,1,0,
-     {{100,200},{220,205},{350,145},{465,180},{0,0}},
-     {{0,326,78,12},{475,326,85,12},{0,0,0,0}},
-     {{285,288,34,20},{0,0,0,0}}},
-    {28,280,600,280,5,2,1,0,
-     {{95,200},{220,130},{345,200},{475,135},{565,190}},
-     {{0,326,78,12},{565,326,85,12},{0,0,0,0}},
-     {{305,286,34,22},{0,0,0,0}}},
-    {28,280,680,280,5,2,2,0,
-     {{95,200},{220,200},{350,130},{480,195},{610,145}},
-     {{0,326,78,12},{645,326,95,12},{0,0,0,0}},
-     {{270,288,36,20},{525,286,38,22}}},
-    {28,280,740,280,5,2,2,0,
-     {{95,200},{220,185},{355,130},{490,205},{630,145}},
-     {{0,326,78,12},{705,326,100,12},{0,0,0,0}},
-     {{300,286,34,22},{555,285,40,23}}},
-    {28,280,820,280,5,3,2,0,
-     {{95,200},{225,125},{360,205},{500,135},{665,185}},
-     {{0,326,78,12},{405,326,55,12},{785,326,100,12}},
-     {{300,286,36,22},{565,286,40,24}}}
+    {41,122,524,201,2,11,0,0,
+     {{364,23},{186,56}},
+     {{470,339,60,16},{7,211,60,16},{258,339,60,16},{311,339,60,16},{364,339,60,16},{417,339,60,16},{207,339,60,16},{-6,339,60,16},{48,339,60,16},{101,339,60,16},{154,339,60,16}},
+     {{0,0,0,0},{0,0,0,0}}},
+    {41,122,694,201,3,10,0,0,
+     {{549,56},{186,56},{367,56}},
+     {{7,211,60,16},{604,377,60,16},{488,377,60,16},{430,377,60,16},{372,377,60,16},{314,377,60,16},{256,377,60,16},{198,377,60,16},{140,377,60,16},{546,377,60,16}},
+     {{0,0,0,0},{0,0,0,0}}},
+    {54,108,821,201,2,32,0,0,
+     {{139,216},{657,123}},
+     {{767,339,60,16},{23,339,60,16},{709,339,60,16},{102,307,60,16},{115,307,60,16},{115,247,60,16},{102,247,60,16},{785,10,60,16},{652,339,60,16},{595,339,60,16},{308,339,60,16},{251,339,60,16},{194,339,60,16},{136,339,60,16},{537,339,60,16},{480,339,60,16},{423,339,60,16},{366,339,60,16},{553,10,60,16},{612,10,60,16},{669,10,60,16},{727,10,60,16},{206,10,60,16},{-25,10,60,16},{33,10,60,16},{91,10,60,16},{148,10,60,16},{495,10,60,16},{264,10,60,16},{322,10,60,16},{380,10,60,16},{437,10,60,16}},
+     {{0,0,0,0},{0,0,0,0}}},
+    /* START004 uses 10 angled wall obstacles, not rectangular bumpers.
+     * They are kept out of the collision model rather than faked as boxes. */
+    {72,51,570,201,1,0,0,0,
+     {{431,105}},
+     {{0,0,0,0}},
+     {{0,0,0,0},{0,0,0,0}}},
+    {101,80,930,201,4,10,0,0,
+     {{997,89},{227,89},{452,89},{682,89}},
+     {{575,300,60,16},{759,300,60,16},{517,300,60,16},{875,300,60,16},{817,300,60,16},{360,300,60,16},{303,300,60,16},{9,300,60,16},{124,300,60,16},{66,300,60,16}},
+     {{0,0,0,0},{0,0,0,0}}}
 };
 
 /* Quarter-wave sine table in Q15. No libm or floating-point helpers on watch. */
@@ -114,6 +117,18 @@ static i32 sin_q15(i32 angle) {
     return -SIN_Q15[64 - offset];
 }
 static i32 cos_q15(i32 angle) { return sin_q15(angle + 64); }
+static i32 sin_turn_q15(i32 angle_q8) {
+    i32 whole = angle_q8 / 256;
+    i32 fraction = angle_q8 % 256;
+    i32 a, b;
+    if (fraction < 0) { fraction += 256; whole--; }
+    a = sin_q15(whole);
+    b = sin_q15(whole + 1);
+    return a + ((b - a) * fraction) / 256;
+}
+static i32 cos_turn_q15(i32 angle_q8) {
+    return sin_turn_q15(angle_q8 + (64 << 8));
+}
 static i32 abs_i32(i32 v) { return v < 0 ? -v : v; }
 
 static u32 isqrt_u32(u32 value) {
@@ -241,6 +256,9 @@ static void save_progress(HookRun *s) {
 }
 static void reset_level(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
+    if (s->background_sprite)
+        lv_img_set_src(s->background_sprite, level->background_id ?
+                       &HOOKRUN_BACKGROUND_1_IMAGE : &HOOKRUN_BACKGROUND_0_IMAGE);
     s->x = (i32)level->start_x << 8;
     s->y = (i32)level->start_y << 8;
     s->vx = 0; s->vy = 0;
@@ -282,30 +300,43 @@ static void mark_failed(HookRun *s) {
     render_status(s);
 }
 
-/* Find the nearest reachable hook and infer the player's angle around it. */
+/* The original selects the nearest hook every frame and has no range cutoff.
+ * Refine the angle to fractional table steps to avoid snapping at attachment. */
 static void try_attach(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 px = s->x >> 8, py = s->y >> 8;
-    i32 best_distance = 2147480000, best_index = -1, i;
+    i32 best_distance_sq = 2147480000, best_index = -1, i;
     for (i = 0; i < level->hook_count; i++) {
         i32 dx = px - level->hooks[i].x, dy = py - level->hooks[i].y;
-        i32 distance = (i32)isqrt_u32((u32)(dx * dx + dy * dy));
-        if (distance < best_distance) { best_distance = distance; best_index = i; }
+        i32 distance_sq = dx * dx + dy * dy;
+        if (distance_sq < best_distance_sq) {
+            best_distance_sq = distance_sq;
+            best_index = i;
+        }
     }
-    if (best_index < 0 || best_distance < 1) return;
+    if (best_index < 0 || best_distance_sq < 1) return;
     {
         i32 dx = px - level->hooks[best_index].x;
         i32 dy = py - level->hooks[best_index].y;
         i32 angle, best_angle = 0, best_dot = -2147480000;
+        i32 candidate, refined_angle, refined_dot = -2147480000;
         for (angle = 0; angle < 256; angle++) {
             i32 dot = dx * sin_q15(angle) + dy * cos_q15(angle);
             if (dot > best_dot) { best_dot = dot; best_angle = angle; }
         }
-        s->theta_q8 = best_angle << 8;
-        s->rope_radius_q8 = best_distance << 8;
+        refined_angle = best_angle << 8;
+        for (candidate = refined_angle - 128; candidate <= refined_angle + 128; candidate++) {
+            i32 dot = dx * sin_turn_q15(candidate) + dy * cos_turn_q15(candidate);
+            if (dot > refined_dot) {
+                refined_dot = dot;
+                refined_angle = candidate;
+            }
+        }
+        s->theta_q8 = refined_angle;
+        s->rope_radius_q8 = (i32)isqrt_u32((u32)best_distance_sq) << 8;
         {
-            i32 tangent_q8 = mul_q15(s->vx, cos_q15(best_angle)) -
-                            mul_q15(s->vy, sin_q15(best_angle));
+            i32 tangent_q8 = mul_q15(s->vx, cos_turn_q15(refined_angle)) -
+                            mul_q15(s->vy, sin_turn_q15(refined_angle));
             s->omega_q8 = mul_div_i32(tangent_q8, 10430, s->rope_radius_q8);
             s->omega_q8 = s->omega_q8 * 1075 / 1000;
         }
@@ -317,10 +348,10 @@ static void try_attach(HookRun *s) {
 static void release_hook(HookRun *s) {
     if (s->hook_index < 0) return;
     {
-        i32 angle = (s->theta_q8 >> 8) & 255;
+        i32 angle = s->theta_q8;
         i32 speed_q8 = mul_div_i32(s->rope_radius_q8, s->omega_q8, 10430);
-        s->vx = mul_q15(speed_q8, cos_q15(angle));
-        s->vy = mul_q15(-speed_q8, sin_q15(angle));
+        s->vx = mul_q15(speed_q8, cos_turn_q15(angle));
+        s->vy = mul_q15(-speed_q8, sin_turn_q15(angle));
     }
     s->vx = s->vx * 6 / 5;
     s->vy = s->vy * 6 / 5;
@@ -408,26 +439,24 @@ static void simulate_step(HookRun *s, i32 dt) {
                 s->hook_pull_ms = 0;
             } else s->hook_pull_ms -= shrink_ms;
         }
-        angle = (s->theta_q8 >> 8) & 255;
-        sn = sin_q15(angle);
+        angle = s->theta_q8;
+        sn = sin_turn_q15(angle);
         {
             /* Convert -g*sin(theta)/r from radians to 65536-unit turns. */
             i32 angular_accel = -(GRAVITY * 82 * sn) / s->rope_radius_q8;
             s->omega_q8 += angular_accel * dt / 1000;
-            s->theta_q8 = (i32)(((u32)s->theta_q8 +
-                (u32)(s->omega_q8 * dt / 1000)) & 65535u);
+            s->theta_q8 += s->omega_q8 * dt / 1000;
         }
-        angle = (s->theta_q8 >> 8) & 255;
-        sn = sin_q15(angle);
-        cs = cos_q15(angle);
+        angle = s->theta_q8;
+        sn = sin_turn_q15(angle);
+        cs = cos_turn_q15(angle);
         s->x = ((i32)h->x << 8) + (s->rope_radius_q8 * sn) / 32768;
         s->y = ((i32)h->y << 8) + (s->rope_radius_q8 * cs) / 32768;
         check_swing_bumpers(s);
         {
-            i32 signed_angle = angle > 127 ? angle - 256 : angle;
             if (abs_i32(s->omega_q8) < 5215) set_player_pose(s, POSE_HOOKED0);
-            else if ((signed_angle < 0 && s->omega_q8 < 0) ||
-                     (signed_angle > 0 && s->omega_q8 > 0)) set_player_pose(s, POSE_HOOKED1);
+            else if ((s->theta_q8 < 0 && s->omega_q8 < 0) ||
+                     (s->theta_q8 > 0 && s->omega_q8 > 0)) set_player_pose(s, POSE_HOOKED1);
             else set_player_pose(s, POSE_HOOKED2);
         }
     } else {
@@ -461,31 +490,39 @@ static void render_world(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 player_x = s->x >> 8, player_y = s->y >> 8;
     i32 camera = player_x - CAMERA_ANCHOR;
-    i32 max_camera = level->goal_x - 165;
     i32 screen_x, i;
-    if (max_camera < -CAMERA_ANCHOR) max_camera = -CAMERA_ANCHOR;
-    if (camera > max_camera) camera = max_camera;
+    if (camera < 0) camera = 0;
     s->camera_x = camera;
     screen_x = player_x - camera;
 
     for (i = 0; i < MAX_PLATFORMS; i++) {
         if (i < level->platform_count) {
             const RectSpec *p = &level->platforms[i];
-            show_image(s->platforms[i], p->x - camera + (p->w - 80) / 2, p->y - 20);
+            show_image(s->platforms[i], p->x - camera + (p->w - 80) / 2, p->y + p->h / 2 - 13);
         } else hide_box(s->platforms[i]);
     }
 
-    for (i = 0; i < MAX_HOOKS; i++) {
-        if (i < level->hook_count) {
-            const HookPoint *h = &level->hooks[i];
-            i32 dx = player_x - h->x, dy = player_y - h->y;
-            i32 distance = (i32)isqrt_u32((u32)(dx * dx + dy * dy));
-            const Icon *image = &HOOKRUN_HOOK_IMAGE;
-            if (s->hook_index == i) image = &HOOKRUN_HOOK_ACTIVE_IMAGE;
-            else if (distance <= HOOK_RANGE) image = &HOOKRUN_HOOK_NEAR_IMAGE;
-            lv_img_set_src(s->hooks[i], image);
-            show_image(s->hooks[i], h->x - camera - 14, h->y - 14);
-        } else hide_box(s->hooks[i]);
+    {
+        i32 nearest = -1, nearest_distance_sq = 2147480000;
+        for (i = 0; i < level->hook_count; i++) {
+            i32 dx = player_x - level->hooks[i].x;
+            i32 dy = player_y - level->hooks[i].y;
+            i32 distance_sq = dx * dx + dy * dy;
+            if (distance_sq < nearest_distance_sq) {
+                nearest_distance_sq = distance_sq;
+                nearest = i;
+            }
+        }
+        for (i = 0; i < MAX_HOOKS; i++) {
+            if (i < level->hook_count) {
+                const HookPoint *h = &level->hooks[i];
+                const Icon *image = &HOOKRUN_HOOK_IMAGE;
+                if (s->hook_index == i) image = &HOOKRUN_HOOK_ACTIVE_IMAGE;
+                else if (nearest == i) image = &HOOKRUN_HOOK_NEAR_IMAGE;
+                lv_img_set_src(s->hooks[i], image);
+                show_image(s->hooks[i], h->x - camera - 14, h->y - 14);
+            } else hide_box(s->hooks[i]);
+        }
     }
 
     show_image(s->finish_line_sprite, level->goal_x - camera - 8, 0);
@@ -563,7 +600,7 @@ static void *hook_create(lv_obj_t *root) {
     ProgressFile saved;
     i32 i;
     u16 zoom_h = (u16)((SCREEN_H * 256) / 96);
-    u16 zoom_w = (u16)((SCREEN_W * 256) / 64);
+    u16 zoom_w = (u16)((SCREEN_W * 256) / 62);
     u16 zoom = zoom_h > zoom_w ? zoom_h : zoom_w;
     if (!s) return 0;
     fill8(s, 0, sizeof(HookRun));
@@ -582,11 +619,11 @@ static void *hook_create(lv_obj_t *root) {
         s->unlocked = saved.unlocked;
 
     s->background_sprite = lv_img_create(s->game_root);
-    lv_img_set_src(s->background_sprite, &HOOKRUN_BACKGROUND_IMAGE);
+    lv_img_set_src(s->background_sprite, &HOOKRUN_BACKGROUND_0_IMAGE);
     HOOKRUN_IMG_SET_PIVOT(s->background_sprite, 0, 0);
     HOOKRUN_IMG_SET_ZOOM(s->background_sprite, zoom);
     lv_obj_clear_flag(s->background_sprite, FL_CLICKABLE);
-    lv_obj_set_pos(s->background_sprite, (SCREEN_W - (64 * zoom / 256)) / 2, 0);
+    lv_obj_set_pos(s->background_sprite, (SCREEN_W - (62 * zoom / 256)) / 2, 0);
 
     s->field = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x0000);
     set_bg_opa(s->field, 0);
@@ -637,7 +674,7 @@ static void *hook_create(lv_obj_t *root) {
     s->next_button = mk_pill(root, 132, 344, 118, "Next", &s->next_label, next_click, s);
     s->menu_root = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x1085);
     s->menu_background = lv_img_create(s->menu_root);
-    lv_img_set_src(s->menu_background, &HOOKRUN_BACKGROUND_IMAGE);
+    lv_img_set_src(s->menu_background, &HOOKRUN_BACKGROUND_1_IMAGE);
     HOOKRUN_IMG_SET_PIVOT(s->menu_background, 0, 0);
     HOOKRUN_IMG_SET_ZOOM(s->menu_background, zoom);
     lv_obj_set_pos(s->menu_background, (SCREEN_W - (64 * zoom / 256)) / 2, 0);
