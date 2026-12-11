@@ -561,7 +561,8 @@ static void render_world(HookRun *s, i32 dt) {
     i32 camera = player_x - CAMERA_ANCHOR;
     i32 screen_x, i, visible = 0;
     i32 nearest = -1, nearest_distance_sq = 2147480000;
-    if (camera < 0) camera = 0;
+    /* Keep the player at the original camera anchor from the first frame.
+     * Clamping to world x=0 pushed early spawn points against the screen edge. */
     s->camera_x = camera;
     screen_x = player_x - camera;
 
@@ -611,7 +612,7 @@ static void render_world(HookRun *s, i32 dt) {
         i32 source_index = s->hook_draw_indices[i];
         if (source_index >= 0) {
             const HookPoint *h = &level->hooks[source_index];
-            i32 hx = h->x - camera - 14, hy = h->y - 14;
+            i32 hx = h->x - camera - 16, hy = h->y - 20;
             show_image(s->hooks[i], hx, hy);
             if (source_index == nearest) {
                 show_image(s->hooks_near[i], hx, hy);
@@ -767,20 +768,20 @@ static void *hook_create(lv_obj_t *root) {
     for (i = 0; i < MAX_HOOK_SPRITES; i++) {
         s->hooks[i] = lv_img_create(s->game_root);
         lv_img_set_src(s->hooks[i], &HOOKRUN_HOOK_IMAGE);
-        HOOKRUN_IMG_SET_PIVOT(s->hooks[i], 14, 14);
+        HOOKRUN_IMG_SET_PIVOT(s->hooks[i], 16, 20);
         lv_obj_clear_flag(s->hooks[i], FL_CLICKABLE);
         hide_box(s->hooks[i]);
 
         s->hooks_near[i] = lv_img_create(s->game_root);
         lv_img_set_src(s->hooks_near[i], &HOOKRUN_HOOK_NEAR_IMAGE);
-        HOOKRUN_IMG_SET_PIVOT(s->hooks_near[i], 14, 14);
+        HOOKRUN_IMG_SET_PIVOT(s->hooks_near[i], 16, 20);
         HOOKRUN_IMG_SET_ZOOM(s->hooks_near[i], 102);
         lv_obj_clear_flag(s->hooks_near[i], FL_CLICKABLE);
         hide_box(s->hooks_near[i]);
 
         s->hooks_active[i] = lv_img_create(s->game_root);
         lv_img_set_src(s->hooks_active[i], &HOOKRUN_HOOK_ACTIVE_IMAGE);
-        HOOKRUN_IMG_SET_PIVOT(s->hooks_active[i], 14, 14);
+        HOOKRUN_IMG_SET_PIVOT(s->hooks_active[i], 16, 20);
         lv_obj_clear_flag(s->hooks_active[i], FL_CLICKABLE);
         hide_box(s->hooks_active[i]);
     }
