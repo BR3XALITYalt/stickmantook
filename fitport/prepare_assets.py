@@ -49,7 +49,7 @@ def encode_indexed4(image: Image.Image) -> bytes:
     if not visible.any():
         raise ValueError("Sprite has no opaque pixels")
     rgb_pixels = rgba[:, :, :3].copy()
-    rgb_pixels[~visible] = rgba[visible][0]
+    rgb_pixels[~visible] = rgba[visible][0, :3]
     rgb = Image.fromarray(rgb_pixels, "RGB")
     quantized = rgb.quantize(colors=15, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     palette = quantized.getpalette()[:45]
