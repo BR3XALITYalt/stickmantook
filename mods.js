@@ -19,6 +19,7 @@
     noFail: false,
     freecamEnabled: false,
     trackStickmanCamera: false,
+    showWholeMap: false,
     currentSpeedMph: 0,
     updateSpeed(gameUnitsPerSecond) {
       const value = Number.isFinite(gameUnitsPerSecond) ? Math.max(0, gameUnitsPerSecond) : 0;
@@ -459,6 +460,7 @@
     addOption("Disable out-of-bounds fail reset (R to respawn)", "noFail");
     addOption("3D freecam (orbit the game viewport)", "freecamEnabled", setFreecamEnabled);
     addOption("Camera explicitly tracks the stickman", "trackStickmanCamera");
+    addOption("Show the entire map (fixed wide view)", "showWholeMap");
 
     function addRange(labelText, settingName, min, max, step, format) {
       const group = document.createElement("div");
