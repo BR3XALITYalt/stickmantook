@@ -1,0 +1,480 @@
+/* SPDX-License-Identifier: MIT
+ * Hook Run: a compact native swinging-platformer for Samsung Galaxy Fit3.
+ * Geometry is made from LVGL objects; no sprite sheets, skins or audio.
+ */
+#include "ui.h"
+typedef short i16;
+
+#define LEVEL_COUNT 6
+#define MAX_HOOKS 5
+#define MAX_PLATFORMS 3
+#define MAX_HAZARDS 2
+#define ROPE_DOTS 7
+#define LIMB_DOTS 3
+#define SAVE_PATH "/user/hookrun.sav"
+#define SAVE_MAGIC 0x48524e31u
+#define GRAVITY 620
+#define HOOK_RANGE 152
+#define PLAYER_RADIUS 7
+#define CAMERA_ANCHOR 85
+#define TIMER_PERIOD 33
+#define PHASE_PLAY 0
+#define PHASE_WON 1
+#define PHASE_FAILED 2
+#define PHASE_ALL_DONE 3
+
+typedef struct { i16 x, y; } HookPoint;
+typedef struct { i16 x, y, w, h; } RectSpec;
+typedef struct {
+    i16 start_x, start_y, goal_x, goal_y;
+    u8 hook_count, platform_count, hazard_count, reserved;
+    HookPoint hooks[MAX_HOOKS];
+    RectSpec platforms[MAX_PLATFORMS];
+    RectSpec hazards[MAX_HAZARDS];
+} LevelSpec;
+typedef struct { u32 magic; u8 unlocked; u8 reserved[3]; } ProgressFile;
+
+typedef struct {
+    lv_obj_t *field;
+    lv_obj_t *platforms[MAX_PLATFORMS];
+    lv_obj_t *hazards[MAX_HAZARDS];
+    lv_obj_t *hooks[MAX_HOOKS];
+    lv_obj_t *rope[ROPE_DOTS];
+    lv_obj_t *head, *body;
+    lv_obj_t *arms[2][LIMB_DOTS];
+    lv_obj_t *legs[2][LIMB_DOTS];
+    lv_obj_t *goal_pole, *goal_bar;
+    lv_obj_t *level_label, *status_label;
+    lv_obj_t *restart_button, *next_button, *next_label;
+    lv_timer_t *timer;
+    char level_text[TXT_MAX], status_text[TXT_MAX], next_text[TXT_MAX];
+    i32 x, y, vx, vy;
+    i32 theta_q8, omega_q8, rope_radius;
+    i32 camera_x, last_tick, level, hook_index;
+    u8 held, phase, unlocked, shown_phase;
+} HookRun;
+
+/* Six deliberately small, hand-authored courses. Coordinates are watch pixels. */
+static const LevelSpec LEVELS[LEVEL_COUNT] = {
+    {28,280,425,280,3,2,0,0,
+     {{95,165},{220,160},{345,170},{0,0},{0,0}},
+     {{0,326,78,12},{390,326,90,12},{0,0,0,0}},
+     {{0,0,0,0},{0,0,0,0}}},
+    {28,280,510,280,4,2,1,0,
+     {{100,155},{220,205},{350,145},{465,180},{0,0}},
+     {{0,326,78,12},{475,326,85,12},{0,0,0,0}},
+     {{285,288,34,20},{0,0,0,0}}},
+    {28,280,600,280,5,2,1,0,
+     {{95,155},{220,130},{345,200},{475,135},{565,190}},
+     {{0,326,78,12},{565,326,85,12},{0,0,0,0}},
+     {{305,286,34,22},{0,0,0,0}}},
+    {28,280,680,280,5,2,2,0,
+     {{95,150},{220,200},{350,130},{480,195},{610,145}},
+     {{0,326,78,12},{645,326,95,12},{0,0,0,0}},
+     {{270,288,36,20},{525,286,38,22}}},
+    {28,280,740,280,5,2,2,0,
+     {{95,145},{220,185},{355,130},{490,205},{630,145}},
+     {{0,326,78,12},{705,326,100,12},{0,0,0,0}},
+     {{300,286,34,22},{555,285,40,23}}},
+    {28,280,820,280,5,3,2,0,
+     {{95,155},{225,125},{360,205},{500,135},{665,185}},
+     {{0,326,78,12},{405,326,55,12},{785,326,100,12}},
+     {{300,286,36,22},{565,286,40,24}}}
+};
+
+/* Quarter-wave sine table in Q15. No libm or floating-point helpers on watch. */
+static const i16 SIN_Q15[65] = {
+    0,804,1608,2410,3212,4011,4808,5602,6393,7179,7962,8739,9512,
+    10278,11039,11793,12539,13279,14010,14732,15446,16151,16846,
+    17530,18204,18868,19519,20159,20787,21403,22005,22594,23170,
+    23731,24279,24811,25329,25832,26319,26790,27245,27683,28105,
+    28510,28898,29268,29621,29956,30273,30571,30852,31113,31356,
+    31580,31785,31971,32137,32285,32412,32521,32609,32678,32728,
+    32757,32767
+};
+
+static i32 sin_q15(i32 angle) {
+    i32 a = angle & 255;
+    i32 quadrant = a >> 6;
+    i32 offset = a & 63;
+    if (quadrant == 0) return SIN_Q15[offset];
+    if (quadrant == 1) return SIN_Q15[64 - offset];
+    if (quadrant == 2) return -SIN_Q15[offset];
+    return -SIN_Q15[64 - offset];
+}
+static i32 cos_q15(i32 angle) { return sin_q15(angle + 64); }
+static i32 abs_i32(i32 v) { return v < 0 ? -v : v; }
+
+static u32 isqrt_u32(u32 value) {
+    u32 result = 0, bit = 1u << 30;
+    while (bit > value) bit >>= 2;
+    while (bit) {
+        if (value >= result + bit) {
+            value -= result + bit;
+            result = (result >> 1) + bit;
+        } else result >>= 1;
+        bit >>= 2;
+    }
+    return result;
+}
+
+static i32 mul_q15(i32 value, i32 fraction) {
+    i32 whole = value / 32768;
+    i32 remainder = value % 32768;
+    return whole * fraction + remainder * fraction / 32768;
+}
+static i32 clamp_i32(i32 v, i32 lo, i32 hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+static lv_obj_t *make_decor(lv_obj_t *parent, i32 x, i32 y, i32 w, i32 h, i32 radius, u16 color) {
+    lv_obj_t *o = mk_box(parent, x, y, w, h, radius, color);
+    lv_obj_clear_flag(o, FL_CLICKABLE);
+    return o;
+}
+static void show_box(lv_obj_t *o, i32 x, i32 y, i32 w, i32 h) {
+    lv_obj_clear_flag(o, FL_HIDDEN);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_pos(o, x, y);
+}
+static void hide_box(lv_obj_t *o) { lv_obj_add_flag(o, FL_HIDDEN); }
+
+static void render_level_label(HookRun *s) {
+    char b[TXT_MAX];
+    char *p;
+    if (s->phase == PHASE_ALL_DONE) {
+        set_txt(s->level_label, s->level_text, "ALL LEVELS");
+        return;
+    }
+    p = put(b, "LEVEL ");
+    p = putn(p, (u32)(s->level + 1), 1);
+    p = put(p, " / 6");
+    set_txt(s->level_label, s->level_text, b);
+}
+static void render_status(HookRun *s) {
+    const char *message = "HOLD TO SWING / RELEASE";
+    if (s->phase == PHASE_WON) message = "LEVEL CLEAR - TAP NEXT";
+    else if (s->phase == PHASE_FAILED) message = "MISSED - TAP TO RETRY";
+    else if (s->phase == PHASE_ALL_DONE) message = "ALL 6 COMPLETE";
+    else if (s->hook_index >= 0) message = "SWINGING - LET GO";
+    set_txt(s->status_label, s->status_text, message);
+    set_txt(s->next_label, s->next_text, s->phase == PHASE_ALL_DONE ? "DONE" : "NEXT");
+    if (s->shown_phase != s->phase) {
+        set_bg_color(s->next_button, s->phase == PHASE_WON ? C_BTN : C_BTN_OFF);
+        s->shown_phase = s->phase;
+    }
+}
+static void save_progress(HookRun *s) {
+    ProgressFile f;
+    f.magic = SAVE_MAGIC;
+    f.unlocked = s->unlocked;
+    f.reserved[0] = 0; f.reserved[1] = 0; f.reserved[2] = 0;
+    blob_save(SAVE_PATH, &f, sizeof(f));
+}
+static void reset_level(HookRun *s) {
+    const LevelSpec *level = &LEVELS[s->level];
+    s->x = (i32)level->start_x << 8;
+    s->y = (i32)level->start_y << 8;
+    s->vx = 0; s->vy = 0;
+    s->theta_q8 = 0; s->omega_q8 = 0; s->rope_radius = 0;
+    s->camera_x = 0; s->hook_index = -1;
+    s->held = 0; s->phase = PHASE_PLAY;
+    render_level_label(s);
+    render_status(s);
+}
+static void start_next_level(HookRun *s) {
+    if (s->phase != PHASE_WON) return;
+    if (s->level + 1 >= LEVEL_COUNT) {
+        s->phase = PHASE_ALL_DONE;
+        render_level_label(s);
+        render_status(s);
+        return;
+    }
+    if (s->level + 1 >= s->unlocked) return;
+    s->level++;
+    reset_level(s);
+}
+static void mark_won(HookRun *s) {
+    s->phase = PHASE_WON;
+    s->held = 0; s->hook_index = -1; s->omega_q8 = 0;
+    if (s->unlocked < s->level + 2) {
+        s->unlocked = (u8)(s->level + 2);
+        if (s->unlocked > LEVEL_COUNT) s->unlocked = LEVEL_COUNT;
+        save_progress(s);
+    }
+    render_status(s);
+}
+static void mark_failed(HookRun *s) {
+    s->phase = PHASE_FAILED;
+    s->held = 0; s->hook_index = -1; s->omega_q8 = 0;
+    render_status(s);
+}
+
+/* Find the nearest reachable hook and infer the player's angle around it. */
+static void try_attach(HookRun *s) {
+    const LevelSpec *level = &LEVELS[s->level];
+    i32 px = s->x >> 8, py = s->y >> 8;
+    i32 best_distance = HOOK_RANGE + 1, best_index = -1, i;
+    for (i = 0; i < level->hook_count; i++) {
+        i32 dx = px - level->hooks[i].x;
+        i32 dy = py - level->hooks[i].y;
+        i32 distance = (i32)isqrt_u32((u32)(dx * dx + dy * dy));
+        if (distance < best_distance) { best_distance = distance; best_index = i; }
+    }
+    if (best_index < 0 || best_distance < 28 || best_distance > HOOK_RANGE) return;
+    {
+        i32 dx = px - level->hooks[best_index].x;
+        i32 dy = py - level->hooks[best_index].y;
+        i32 best_angle = 0, best_dot = -2147480000, angle;
+        for (angle = 0; angle < 256; angle++) {
+            i32 dot = dx * sin_q15(angle) + dy * cos_q15(angle);
+            if (dot > best_dot) { best_dot = dot; best_angle = angle; }
+        }
+        s->theta_q8 = best_angle << 8;
+        s->rope_radius = best_distance;
+        {
+            i32 sn = sin_q15(best_angle), cs = cos_q15(best_angle);
+            i32 vx = s->vx / 256, vy = s->vy / 256;
+            i32 tangent = vx * cs - vy * sn;
+            s->omega_q8 = tangent * 41 / (128 * best_distance);
+        }
+    }
+    s->hook_index = best_index;
+}
+
+/* Tangent velocity is preserved when the player releases the hook. */
+static void release_hook(HookRun *s) {
+    if (s->hook_index < 0) return;
+    {
+        i32 angle = (s->theta_q8 >> 8) & 255;
+        i32 sn = sin_q15(angle), cs = cos_q15(angle);
+        i32 product = s->rope_radius * s->omega_q8;
+        i32 quotient = product / 256000, remainder = product % 256000;
+        i32 tangent_speed_q8 = quotient * 6283 + remainder * 6283 / 256000;
+        s->vx = mul_q15(tangent_speed_q8, cs);
+        s->vy = mul_q15(-tangent_speed_q8, sn);
+    }
+    s->vx = clamp_i32(s->vx, -1100 * 256, 1100 * 256);
+    s->vy = clamp_i32(s->vy, -1100 * 256, 1100 * 256);
+    s->hook_index = -1;
+    s->rope_radius = 0;
+}
+static void check_platforms(HookRun *s, i32 old_y) {
+    const LevelSpec *level = &LEVELS[s->level];
+    i32 i;
+    if (s->vy < 0) return;
+    for (i = 0; i < level->platform_count; i++) {
+        const RectSpec *p = &level->platforms[i];
+        i32 top = (i32)p->y << 8;
+        i32 left = (i32)p->x - PLAYER_RADIUS;
+        i32 right = (i32)(p->x + p->w + PLAYER_RADIUS);
+        i32 px = s->x >> 8;
+        if (old_y + (12 << 8) <= top && s->y + (12 << 8) >= top && px >= left && px <= right) {
+            s->y = top - (12 << 8);
+            s->vy = 0;
+            s->vx = s->vx * 3 / 4;
+            return;
+        }
+    }
+}
+static int hit_hazard(HookRun *s) {
+    const LevelSpec *level = &LEVELS[s->level];
+    i32 px = s->x >> 8, py = s->y >> 8, i;
+    for (i = 0; i < level->hazard_count; i++) {
+        const RectSpec *h = &level->hazards[i];
+        if (px + 7 > h->x && px - 7 < h->x + h->w &&
+            py + 9 > h->y && py - 9 < h->y + h->h) return 1;
+    }
+    return 0;
+}
+static void simulate(HookRun *s, i32 dt) {
+    const LevelSpec *level = &LEVELS[s->level];
+    if (s->phase != PHASE_PLAY) return;
+    if (s->held && s->hook_index < 0) try_attach(s);
+
+    if (s->hook_index >= 0) {
+        i32 angle = (s->theta_q8 >> 8) & 255;
+        i32 sn = sin_q15(angle);
+        i32 radius = s->rope_radius;
+        i32 angular_accel = -(GRAVITY * 41 * sn) / (128 * radius);
+        s->omega_q8 += angular_accel * dt / 1000;
+        s->theta_q8 = (i32)(((u32)s->theta_q8 + (u32)(s->omega_q8 * dt / 1000)) & 65535u);
+        angle = (s->theta_q8 >> 8) & 255;
+        sn = sin_q15(angle);
+        {
+            i32 cs = cos_q15(angle);
+            const HookPoint *h = &level->hooks[s->hook_index];
+            s->x = ((i32)h->x << 8) + ((radius << 8) * sn) / 32768;
+            s->y = ((i32)h->y << 8) + ((radius << 8) * cs) / 32768;
+        }
+    } else {
+        i32 old_y = s->y;
+        s->vy += GRAVITY * 256 * dt / 1000;
+        s->vx -= s->vx * 2 * dt / 1000;
+        s->x += s->vx * dt / 1000;
+        s->y += s->vy * dt / 1000;
+        s->vx = clamp_i32(s->vx, -1100 * 256, 1100 * 256);
+        s->vy = clamp_i32(s->vy, -1100 * 256, 1100 * 256);
+        check_platforms(s, old_y);
+    }
+
+    if (hit_hazard(s)) { mark_failed(s); return; }
+    {
+        i32 px = s->x >> 8, py = s->y >> 8;
+        if (px >= level->goal_x && abs_i32(py - level->goal_y) <= 72) { mark_won(s); return; }
+        if (py > 430 || px < -20 || px > level->goal_x + 120) { mark_failed(s); return; }
+    }
+}
+
+/* Draw a segment as tiny circles; this avoids depending on LVGL line APIs. */
+static void draw_segment(lv_obj_t *dots[LIMB_DOTS], i32 ax, i32 ay, i32 bx, i32 by) {
+    i32 i;
+    for (i = 0; i < LIMB_DOTS; i++) {
+        i32 x = ax + (bx - ax) * (i + 1) / (LIMB_DOTS + 1);
+        i32 y = ay + (by - ay) * (i + 1) / (LIMB_DOTS + 1);
+        show_box(dots[i], x - 2, y - 2, 4, 4);
+    }
+}
+static void render_world(HookRun *s) {
+    const LevelSpec *level = &LEVELS[s->level];
+    i32 player_x = s->x >> 8, player_y = s->y >> 8;
+    i32 camera = player_x - CAMERA_ANCHOR;
+    i32 max_camera = level->goal_x - 165;
+    i32 screen_x, i;
+    if (camera < 0) camera = 0;
+    if (max_camera < 0) max_camera = 0;
+    if (camera > max_camera) camera = max_camera;
+    s->camera_x = camera;
+    screen_x = player_x - camera + CAMERA_ANCHOR;
+
+    for (i = 0; i < MAX_PLATFORMS; i++) {
+        if (i < level->platform_count) {
+            const RectSpec *p = &level->platforms[i];
+            show_box(s->platforms[i], p->x - camera + CAMERA_ANCHOR, p->y, p->w, p->h);
+        } else hide_box(s->platforms[i]);
+    }
+    for (i = 0; i < MAX_HAZARDS; i++) {
+        if (i < level->hazard_count) {
+            const RectSpec *h = &level->hazards[i];
+            show_box(s->hazards[i], h->x - camera + CAMERA_ANCHOR, h->y, h->w, h->h);
+        } else hide_box(s->hazards[i]);
+    }
+    for (i = 0; i < MAX_HOOKS; i++) {
+        if (i < level->hook_count) {
+            const HookPoint *h = &level->hooks[i];
+            show_box(s->hooks[i], h->x - camera + CAMERA_ANCHOR - 5, h->y - 5, 10, 10);
+        } else hide_box(s->hooks[i]);
+    }
+    show_box(s->goal_pole, level->goal_x - camera + CAMERA_ANCHOR - 2, level->goal_y - 32, 4, 64);
+    show_box(s->goal_bar, level->goal_x - camera + CAMERA_ANCHOR - 11, level->goal_y - 32, 22, 4);
+
+    if (s->hook_index >= 0) {
+        const HookPoint *h = &level->hooks[s->hook_index];
+        i32 hx = h->x * 256, hy = h->y * 256;
+        for (i = 0; i < ROPE_DOTS; i++) {
+            i32 part = i + 1;
+            i32 wx = hx + (s->x - hx) * part / (ROPE_DOTS + 1);
+            i32 wy = hy + (s->y - hy) * part / (ROPE_DOTS + 1);
+            show_box(s->rope[i], (wx >> 8) - camera + CAMERA_ANCHOR - 1, (wy >> 8) - 1, 3, 3);
+        }
+    } else {
+        for (i = 0; i < ROPE_DOTS; i++) hide_box(s->rope[i]);
+    }
+
+    show_box(s->head, screen_x - 6, player_y - 25, 12, 12);
+    show_box(s->body, screen_x - 2, player_y - 10, 4, 16);
+    draw_segment(s->arms[0], screen_x, player_y - 6, screen_x - 11, player_y - 1);
+    draw_segment(s->arms[1], screen_x, player_y - 6, screen_x + 11, player_y - 1);
+    draw_segment(s->legs[0], screen_x, player_y + 5, screen_x - 9, player_y + 18);
+    draw_segment(s->legs[1], screen_x, player_y + 5, screen_x + 9, player_y + 18);
+}
+
+static void restart_click(lv_event_t *e) {
+    HookRun *s = (HookRun *)lv_event_get_user_data(e);
+    if (lv_event_get_code(e) == EV_CLICKED) reset_level(s);
+}
+static void next_click(lv_event_t *e) {
+    HookRun *s = (HookRun *)lv_event_get_user_data(e);
+    if (lv_event_get_code(e) == EV_CLICKED) start_next_level(s);
+}
+static void field_touch(lv_event_t *e) {
+    HookRun *s = (HookRun *)lv_event_get_user_data(e);
+    u32 code = lv_event_get_code(e);
+    if (code == EV_PRESSED) {
+        if (s->phase == PHASE_WON) start_next_level(s);
+        else if (s->phase == PHASE_FAILED) reset_level(s);
+        else if (s->phase == PHASE_PLAY) s->held = 1;
+    } else if (code == 8 || code == 3) {
+        s->held = 0;
+        if (s->hook_index >= 0) release_hook(s);
+    }
+}
+static void hook_tick(lv_timer_t *timer) {
+    HookRun *s = (HookRun *)timer_user_data(timer);
+    i32 now = (i32)lv_tick_get();
+    i32 dt = now - s->last_tick;
+    if (dt < 1) dt = TIMER_PERIOD;
+    if (dt > 50) dt = 50;
+    s->last_tick = now;
+    simulate(s, dt);
+    render_world(s);
+    render_status(s);
+}
+
+static void *hook_create(lv_obj_t *root) {
+    HookRun *s = (HookRun *)app_malloc(sizeof(HookRun));
+    ProgressFile saved;
+    i32 i, j;
+    if (!s) return 0;
+    fill8(s, 0, sizeof(HookRun));
+    s->level = 0;
+    s->hook_index = -1;
+    s->unlocked = 1;
+    s->shown_phase = 255;
+    if (blob_load(SAVE_PATH, &saved, sizeof(saved)) &&
+        saved.magic == SAVE_MAGIC && saved.unlocked >= 1 && saved.unlocked <= LEVEL_COUNT)
+        s->unlocked = saved.unlocked;
+
+    /* The field receives press/release; decorative objects do not intercept touch. */
+    s->field = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x0841);
+    lv_obj_add_flag(s->field, FL_CLICKABLE);
+    lv_obj_add_event_cb(s->field, field_touch, 0, s);
+
+    for (i = 0; i < MAX_PLATFORMS; i++)
+        s->platforms[i] = make_decor(root, 0, 0, 1, 1, 2, 0x7bef);
+    for (i = 0; i < MAX_HAZARDS; i++)
+        s->hazards[i] = make_decor(root, 0, 0, 1, 1, 2, 0xf800);
+    for (i = 0; i < MAX_HOOKS; i++)
+        s->hooks[i] = make_decor(root, 0, 0, 10, 10, 100, 0xff2a);
+    for (i = 0; i < ROPE_DOTS; i++)
+        s->rope[i] = make_decor(root, 0, 0, 3, 3, 100, C_WHITE);
+
+    s->goal_pole = make_decor(root, 0, 0, 4, 64, 1, 0x07e0);
+    s->goal_bar = make_decor(root, 0, 0, 22, 4, 1, 0x07e0);
+    s->head = make_decor(root, 0, 0, 12, 12, 100, C_WHITE);
+    s->body = make_decor(root, 0, 0, 4, 16, 2, C_WHITE);
+    for (i = 0; i < 2; i++) {
+        for (j = 0; j < LIMB_DOTS; j++) {
+            s->arms[i][j] = make_decor(root, 0, 0, 4, 4, 100, C_WHITE);
+            s->legs[i][j] = make_decor(root, 0, 0, 4, 4, 100, C_WHITE);
+        }
+    }
+    s->level_label = mk_text(root, 0, 7, SCREEN_W, FT_SMALL, C_WHITE, ALIGN_CENTER, "");
+    s->status_label = mk_text(root, 0, 28, SCREEN_W, FT_SMALL, C_MUTED, ALIGN_CENTER, "");
+    s->restart_button = mk_pill(root, 6, 344, 118, "Restart", 0, restart_click, s);
+    s->next_button = mk_pill(root, 132, 344, 118, "Next", &s->next_label, next_click, s);
+    s->timer = lv_timer_create(hook_tick, TIMER_PERIOD, s);
+    s->last_tick = (i32)lv_tick_get();
+    reset_level(s);
+    render_world(s);
+    return s;
+}
+static int hook_back(void *state) { (void)state; return 0; }
+static void hook_destroy(void *state) {
+    HookRun *s = (HookRun *)state;
+    if (s->timer) lv_timer_del(s->timer);
+    s->timer = 0;
+    app_free(s);
+}
+APP_EXPORT(hookrun, "Hook Run", 0, hook_create, hook_back, hook_destroy)
