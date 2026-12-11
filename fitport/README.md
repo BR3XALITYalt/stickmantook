@@ -7,11 +7,12 @@ A stripped-down native swinging-platformer for the Samsung Galaxy Fit3. This is 
 - Six small, hand-authored levels.
 - Hold the playfield to attach to the nearest nearby hook.
 - Keep holding to swing; release to launch using tangent velocity.
-- Gravity, air drag, platform landings, hazards, finish gates, camera follow and restart.
+- Gravity, air drag, spring-bouncer platforms, hazards, finish gates, camera follow and restart.
+- A compounding launch multiplier, increased by releases and bounces and capped at 3x.
 - One geometric stickman. No alternate skins, skin shop, unlock economy, large sprite sheets, music or sound effects.
 - Saves only the highest unlocked level. Writes happen on level progression, not every frame.
 
-Game objects are native LVGL boxes. The source includes a compact fixed-point sine table and integer square root, avoiding a dependency on libm or floating-point helper routines.
+Game objects are native LVGL boxes. The source includes a compact fixed-point sine table and integer square root, avoiding a dependency on libm or floating-point helper routines. The gameplay screen currently uses no bitmap sprites at all; the only bitmap is the 64 x 64 indexed-color app icon, already reduced to the toolkit's 4-bit format. The original game's full-resolution skin and UI images are intentionally not bundled.
 
 ## Build on GitHub, download on Windows
 
