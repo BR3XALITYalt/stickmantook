@@ -18,6 +18,7 @@
     releaseBoost: 1,
     noFail: false,
     freecamEnabled: false,
+    trackStickmanCamera: false,
     currentSpeedMph: 0,
     updateSpeed(gameUnitsPerSecond) {
       const value = Number.isFinite(gameUnitsPerSecond) ? Math.max(0, gameUnitsPerSecond) : 0;
@@ -457,6 +458,7 @@
     addOption("Unlock all character skins", "unlockAllSkins");
     addOption("Disable out-of-bounds fail reset (R to respawn)", "noFail");
     addOption("3D freecam (orbit the game viewport)", "freecamEnabled", setFreecamEnabled);
+    addOption("Camera explicitly tracks the stickman", "trackStickmanCamera");
 
     function addRange(labelText, settingName, min, max, step, format) {
       const group = document.createElement("div");
