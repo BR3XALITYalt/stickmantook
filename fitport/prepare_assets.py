@@ -2,7 +2,7 @@
 """Prepare small, 4-bit LVGL sprites from the original Stickman Hook assets.
 
 The source assets are atlases. This extracts one classic-stickman thumbnail,
-the first large-bumper frame, and the first finish-platform frame, then
+the default frozen large-bumper frame, and the first finish-platform frame, then
 quantizes each to LVGL INDEXED_4BIT with transparent palette entry zero.
 """
 from __future__ import annotations
@@ -55,12 +55,12 @@ def make_sprites() -> list[tuple[str, Image.Image]]:
     player = load_rgba(ASSETS / "04184d3d7203cb3de14a0a404a84bf97-CHAR_Classic_Miniature.png")
     player = fit_canvas(player, 30, 40, margin=1)
 
-    # TexturePacker frame AN_Grap1_BumperLarge0001, not the entire 512x512 atlas.
+    # TexturePacker frame AN_Grap1_BumperLarge0005, the frame selected by the original app's gotoAndStop(4).
     bumper_sheet = load_rgba(ASSETS / "43373af2c85cc40390455124c8916b67-BumperLarge.png")
-    if bumper_sheet.width < 299 or bumper_sheet.height < 149:
+    if bumper_sheet.width < 290 or bumper_sheet.height < 510:
         raise ValueError("BumperLarge atlas dimensions do not match its frame metadata")
-    bumper = bumper_sheet.crop((1, 1, 299, 149))
-    bumper = fit_canvas(bumper, 80, 40, margin=0)
+    bumper = bumper_sheet.crop((1, 442, 290, 510))
+    bumper = fit_canvas(bumper, 80, 20, margin=0)
 
     # TexturePacker frame AN_Grap1_FinishPlatform0001.
     finish_sheet = load_rgba(ASSETS / "50a9bb3e272fc5be76bc8968f704e959-FinishPlatform.png")
