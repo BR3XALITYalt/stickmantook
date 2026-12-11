@@ -1,116 +1,104 @@
 #!/usr/bin/env python3
-"""Prepare small, 4-bit LVGL sprites from the original Stickman Hook assets.
-
-The source assets are atlases. This extracts one classic-stickman thumbnail,
-the default frozen large-bumper frame, and the first finish-platform frame, then
-quantizes each to LVGL INDEXED_4BIT with transparent palette entry zero.
-"""
+"""Extract the original Classic character poses and level art as compact LVGL images."""
 from __future__ import annotations
 
 import argparse
-import os
-import sys
 from pathlib import Path
-
-import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "images"
-TOOLKIT_ASSETS = ROOT / "fit3-toolkit" / "src" / "assets"
-sys.path.insert(0, str(TOOLKIT_ASSETS))
 
-try:
-    from mkicon import encode_indexed4
-except ImportError as exc:
-    raise SystemExit("Fit3 Toolkit assets and NumPy must be available before sprite generation.") from exc
+# TexturePacker frames from bundle.js. The six poses match the original game's
+# Classic skin state map: spawn=6, hooked0=5, hooked1=1, hooked2=0, ball=13, victory=8.
+PLAYER_FRAMES = [
+    ("SPAWN",      (1, 272, 136, 267)),
+    ("HOOKED0",    (1, 785, 169, 233)),
+    ("HOOKED1",    (363, 449, 174, 188)),
+    ("HOOKED2",    (301, 723, 180, 190)),
+    ("BALL",       (483, 781, 134, 134)),
+    ("VICTORY",    (272, 226, 107, 221)),
+]
 
 
-def load_rgba(path: Path) -> Image.Image:
+def load_rgba(name: str) -> Image.Image:
+    path = ASSETS / name
     if not path.is_file():
-        raise FileNotFoundError(f"Missing source image: {path}")
+        raise FileNotFoundError(f"Missing original asset: {path}")
     with Image.open(path) as source:
-        image = source.convert("RGBA")
-        print(f"Loaded {path.name}: {source.format} {image.width}x{image.height}")
-        return image
-
-
-def trim_alpha(image: Image.Image) -> Image.Image:
-    bounds = image.getchannel("A").getbbox()
-    if bounds is None:
-        raise ValueError("Sprite contains no visible pixels")
-    return image.crop(bounds)
+        return source.convert("RGBA")
 
 
 def fit_canvas(image: Image.Image, width: int, height: int, margin: int = 1) -> Image.Image:
-    image = trim_alpha(image)
+    bounds = image.getchannel("A").getbbox()
+    if bounds is None:
+        raise ValueError("Sprite has no visible pixels")
+    image = image.crop(bounds)
     image.thumbnail((width - margin * 2, height - margin * 2), Image.Resampling.LANCZOS)
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     canvas.alpha_composite(image, ((width - image.width) // 2, (height - image.height) // 2))
     return canvas
 
 
-def make_sprites() -> list[tuple[str, Image.Image]]:
-    # The thumbnail is a single pose, not the full high-resolution animation atlas.
-    player = load_rgba(ASSETS / "04184d3d7203cb3de14a0a404a84bf97-CHAR_Classic_Miniature.png")
-    player = fit_canvas(player, 30, 40, margin=1)
-
-    # TexturePacker frame AN_Grap1_BumperLarge0005, the frame selected by the original app's gotoAndStop(4).
-    bumper_sheet = load_rgba(ASSETS / "43373af2c85cc40390455124c8916b67-BumperLarge.png")
-    if bumper_sheet.width < 290 or bumper_sheet.height < 510:
-        raise ValueError("BumperLarge atlas dimensions do not match its frame metadata")
-    bumper = bumper_sheet.crop((1, 442, 290, 510))
-    bumper = fit_canvas(bumper, 80, 20, margin=0)
-
-    # TexturePacker frame AN_Grap1_FinishPlatform0001.
-    finish_sheet = load_rgba(ASSETS / "50a9bb3e272fc5be76bc8968f704e959-FinishPlatform.png")
-    if finish_sheet.width < 402 or finish_sheet.height < 91:
-        raise ValueError("FinishPlatform atlas dimensions do not match its frame metadata")
-    finish = finish_sheet.crop((1, 1, 402, 91))
-    finish = fit_canvas(finish, 84, 20, margin=0)
-
-    return [
-        ("HOOKRUN_PLAYER", player),
-        ("HOOKRUN_BUMPER", bumper),
-        ("HOOKRUN_FINISH", finish),
-    ]
+def encode_true_color_alpha(image: Image.Image) -> bytes:
+    """LVGL 8 TRUE_COLOR_ALPHA at RGB565: little-endian RGB565 + alpha byte."""
+    body = bytearray()
+    for r, g, b, a in image.getdata():
+        rgb565 = ((r * 31 + 127) // 255) << 11
+        rgb565 |= ((g * 63 + 127) // 255) << 5
+        rgb565 |= (b * 31 + 127) // 255
+        body.extend((rgb565 & 255, rgb565 >> 8, a))
+    return bytes(body)
 
 
 def format_array(name: str, payload: bytes) -> str:
     rows = []
     for offset in range(0, len(payload), 12):
         rows.append("    " + ", ".join(f"0x{b:02x}" for b in payload[offset:offset + 12]) + ",")
-    return f"static const u8 {name}_DATA[] __attribute__((aligned(4))) = {{\n" + "\n".join(rows) + "\n};\n"
+    return f"static const u8 {name}_DATA[] __attribute__((aligned(4))) = {{\\n" + "\\n".join(rows) + "\\n};\\n"
 
 
-def generate(output: Path) -> None:
-    sprites = make_sprites()
+def main(output: Path) -> None:
+    atlas = load_rgba("3e903b257d861f09cba9b42a601309c2-CHAR_Classic.png")
+    if atlas.size != (1024, 1024):
+        raise ValueError(f"Unexpected Classic atlas size: {atlas.size}")
+    images: list[tuple[str, Image.Image]] = []
+    for pose, (x, y, w, h) in PLAYER_FRAMES:
+        frame = atlas.crop((x, y, x + w, y + h))
+        images.append((f"HOOKRUN_PLAYER_{pose}", fit_canvas(frame, 30, 40)))
+
+    bumper_atlas = load_rgba("43373af2c85cc40390455124c8916b67-BumperLarge.png")
+    # The original uses gotoAndStop(4), i.e. AN_Grap1_BumperLarge0005.
+    bumper = bumper_atlas.crop((1, 442, 290, 510))
+    images.append(("HOOKRUN_BUMPER", fit_canvas(bumper, 80, 20, margin=0)))
+
+    finish_atlas = load_rgba("50a9bb3e272fc5be76bc8968f704e959-FinishPlatform.png")
+    finish = finish_atlas.crop((1, 1, 402, 91))
+    images.append(("HOOKRUN_FINISH", fit_canvas(finish, 84, 20, margin=0)))
+
     chunks = [
-        "/* Generated by prepare_assets.py. LVGL INDEXED_4BIT image descriptors. */",
+        "/* Generated compact LVGL 8 TRUE_COLOR_ALPHA images. */",
+        "#define HOOKRUN_HDR_TCA(w, h) (5u | ((u32)(w) << 10) | ((u32)(h) << 21))",
         "",
     ]
     total = 0
-    for name, image in sprites:
-        rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
-        alpha = np.asarray(image.getchannel("A"), dtype=np.uint8)
-        body = encode_indexed4(rgb, alpha)
-        expected = 64 + ((image.width + 1) // 2) * image.height
-        if len(body) != expected:
-            raise ValueError(f"{name}: encoder returned {len(body)} bytes, expected {expected}")
-        chunks.append(format_array(name, body))
+    for name, image in images:
+        payload = encode_true_color_alpha(image)
+        chunks.append(format_array(name, payload))
         chunks.append(
             f"static const Icon {name}_IMAGE = {{ "
-            f"ICON_HDR_I4({image.width}, {image.height}), "
-            f"sizeof({name}_DATA), {name}_DATA, 0 }};\n"
+            f"HOOKRUN_HDR_TCA({image.width}, {image.height}), "
+            f"sizeof({name}_DATA), {name}_DATA, 0 }};\\n"
         )
-        total += len(body)
-        print(f"{name}: {image.width}x{image.height}, {len(body)} bytes (4-bit indexed)")
-    output.write_text("\n".join(chunks), encoding="ascii")
-    print(f"Wrote {output} ({total} sprite bytes, excluding small descriptors)")
+        total += len(payload)
+        print(f"{name}: {image.width}x{image.height}, {len(payload)} bytes (RGB565 + alpha)")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("\\n".join(chunks), encoding="ascii")
+    print(f"Wrote {output}: {total} image bytes")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default=str(ROOT / "fitport" / "generated_assets.h"))
     args = parser.parse_args()
-    generate(Path(args.output))
+    main(Path(args.output))
