@@ -487,18 +487,33 @@
       const bottom = bounds.y + bounds.height + 0.5;
       const xTop = toScreen(0, top), xBottom = toScreen(0, bottom);
       const yLeft = toScreen(left, 1.15), yRight = toScreen(right, 1.15);
+      const xOutsideA = toScreen(left, top), xOutsideB = toScreen(0, bottom);
+      const yOutsideA = toScreen(left, 1.15), yOutsideB = toScreen(right, bottom);
       ctx.save();
+
+      // Shade and outline the actual fail regions, not just their threshold lines.
+      // The regions deliberately extend beyond the visible level bounds.
+      ctx.fillStyle = "rgba(255,70,70,.10)";
+      ctx.strokeStyle = "rgba(255,90,90,.95)";
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.rect(xOutsideA.x, xOutsideA.y,
+        xOutsideB.x - xOutsideA.x, xOutsideB.y - xOutsideA.y);
+      ctx.rect(yOutsideA.x, yOutsideA.y,
+        yOutsideB.x - yOutsideA.x, yOutsideB.y - yOutsideA.y);
+      ctx.fill();
+      ctx.stroke();
+
       ctx.strokeStyle = "rgba(70,220,255,.95)";
       ctx.fillStyle = "rgba(70,220,255,.95)";
-      ctx.setLineDash([6, 4]);
       ctx.beginPath();
       ctx.moveTo(xTop.x, xTop.y); ctx.lineTo(xBottom.x, xBottom.y);
       ctx.moveTo(yLeft.x, yLeft.y); ctx.lineTo(yRight.x, yRight.y);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.font = "11px Arial";
-      ctx.fillText("X < 0", xTop.x + 4, xTop.y + 12);
-      ctx.fillText("Y > 1.15", yLeft.x + 4, yLeft.y - 4);
+      ctx.fillText("OUT OF BOUNDS: X < 0", xTop.x + 4, xTop.y + 12);
+      ctx.fillText("OUT OF BOUNDS: Y > 1.15", yLeft.x + 4, yLeft.y - 4);
       ctx.restore();
     };
     settings.clearHitboxes = function() {
@@ -648,6 +663,20 @@
         settings[settingName] = Number(input.value);
         value.textContent = format(settings[settingName]);
       });
+
+      if (settingName === "cameraSmoothing") {
+        const trackingToggle = panel.querySelector('input[type="checkbox"]');
+        const updateAvailability = () => {
+          const enabled = Boolean(settings.trackStickmanCamera);
+          input.disabled = !enabled;
+          group.style.opacity = enabled ? "1" : ".45";
+          value.textContent = format(settings[settingName]);
+        };
+        const trackInput = Array.from(panel.querySelectorAll('input[type="checkbox"]'))
+          .find(candidate => candidate.parentElement.textContent.includes("Camera explicitly tracks"));
+        if (trackInput) trackInput.addEventListener("change", updateAvailability);
+        updateAvailability();
+      }
 
       label.appendChild(value);
       group.append(label, input);
