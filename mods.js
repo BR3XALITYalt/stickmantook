@@ -12,6 +12,11 @@
   const settings = window.__stickmanHookMods = Object.assign({
     removeVelocityCap: true,
     traceHookPath: false,
+    unlockAllSkins: false,
+    gravityMultiplier: 1,
+    bounceMultiplier: 1,
+    releaseBoost: 1,
+    noFail: false,
     currentSpeedMph: 0,
     updateSpeed(gameUnitsPerSecond) {
       const value = Number.isFinite(gameUnitsPerSecond) ? Math.max(0, gameUnitsPerSecond) : 0;
@@ -79,6 +84,32 @@
         flex: 0 0 auto; width: 15px; height: 15px;
         margin: 1px 0 0; accent-color: #55d6ff;
       }
+      #stickman-mod-panel {
+        max-height: 78vh;
+        overflow-y: auto;
+      }
+      #stickman-mod-panel .mod-range {
+        margin: 13px 0;
+      }
+      #stickman-mod-panel .mod-range label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 0;
+        cursor: default;
+      }
+      #stickman-mod-panel .mod-range output {
+        color: #9deaff;
+        font-variant-numeric: tabular-nums;
+      }
+      #stickman-mod-panel input[type="range"] {
+        display: block;
+        width: 100%;
+        height: auto;
+        margin: 8px 0 0;
+        accent-color: #55d6ff;
+      }
       #stickman-mod-panel .hint {
         margin: 12px 0 0; color: #aaa;
         font-size: 11px; line-height: 1.4;
@@ -121,10 +152,44 @@
 
     addOption("Remove velocity caps (hooks + bouncers)", "removeVelocityCap");
     addOption("Trace hooked circle path", "traceHookPath");
+    addOption("Unlock all character skins", "unlockAllSkins");
+    addOption("Disable out-of-bounds fail reset (R to respawn)", "noFail");
+
+    function addRange(labelText, settingName, min, max, step, format) {
+      const group = document.createElement("div");
+      const label = document.createElement("label");
+      const value = document.createElement("output");
+      const input = document.createElement("input");
+      const id = "stickman-mod-" + settingName;
+
+      group.className = "mod-range";
+      label.htmlFor = id;
+      label.textContent = labelText;
+      value.textContent = format(settings[settingName]);
+      input.id = id;
+      input.type = "range";
+      input.min = String(min);
+      input.max = String(max);
+      input.step = String(step);
+      input.value = String(settings[settingName]);
+
+      input.addEventListener("input", () => {
+        settings[settingName] = Number(input.value);
+        value.textContent = format(settings[settingName]);
+      });
+
+      label.appendChild(value);
+      group.append(label, input);
+      panel.appendChild(group);
+    }
+
+    addRange("Gravity strength", "gravityMultiplier", 0, 2.5, 0.05, value => value.toFixed(2) + "x");
+    addRange("Bouncer strength", "bounceMultiplier", 0, 3, 0.05, value => value.toFixed(2) + "x");
+    addRange("Release launch boost", "releaseBoost", 1, 5, 0.1, value => value.toFixed(1) + "x");
 
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "The path trace follows the player while hooked. Press F2 to toggle this menu.";
+    hint.textContent = "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. Press F2 to toggle this menu.";
     panel.appendChild(hint);
 
     function setOpen(open) {
