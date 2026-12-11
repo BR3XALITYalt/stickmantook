@@ -6,13 +6,11 @@
 #include "generated_assets.h"
 typedef short i16;
 
-#define LEVEL_COUNT 6
-#define MAX_HOOKS 5
-#define MAX_PLATFORMS 32
-#define MAX_HAZARDS 2
-#define ROPE_SEGMENTS 48
+#define MAX_HOOK_SPRITES 12
+#define MAX_PLATFORM_SPRITES 40
+#define ROPE_MAX_LENGTH 1024
 #define SAVE_PATH "/user/hookrun.sav"
-#define SAVE_MAGIC 0x48524e31u
+#define SAVE_MAGIC 0x50564c32u
 #define GRAVITY SCREEN_H
 #define PLAYER_RADIUS 9
 #define PLAYER_HALF_HEIGHT 20
@@ -34,22 +32,35 @@ typedef short i16;
 #define PHASE_ALL_DONE 3
 
 typedef struct { i16 x, y; } HookPoint;
-typedef struct { i16 x, y, w, h; } RectSpec;
+typedef struct { i16 x, y, w, h, rotation, bounce_q8, bounce_angle; } BumperSpec;
+typedef struct {
+    i16 spawn_x, spawn_y, finish_x;
+    u16 hook_offset, bumper_offset;
+    u8 hook_count, bumper_count, source_id;
+} PartDef;
+#include "generated_level_parts.h"
+
 typedef struct {
     i16 start_x, start_y, goal_x, goal_y;
-    u8 hook_count, platform_count, hazard_count, background_id;
-    HookPoint hooks[MAX_HOOKS];
-    RectSpec platforms[MAX_PLATFORMS];
-    RectSpec hazards[MAX_HAZARDS];
+    u16 hook_count, platform_count;
+    u8 background_id, reserved;
+    HookPoint hooks[MAX_LEVEL_HOOKS];
+    BumperSpec platforms[MAX_LEVEL_BUMPERS];
 } LevelSpec;
-typedef struct { u32 magic; u8 unlocked; u8 reserved[3]; } ProgressFile;
+typedef struct { u32 magic, level_number, level_seed; } ProgressFile;
 
 typedef struct {
     lv_obj_t *field, *game_root, *menu_root;
     lv_obj_t *menu_background, *menu_hook, *menu_stickman, *play_button;
-    lv_obj_t *platforms[MAX_PLATFORMS];
-    lv_obj_t *hooks[MAX_HOOKS];
-    lv_obj_t *rope[ROPE_SEGMENTS];
+    lv_obj_t *platforms[MAX_PLATFORM_SPRITES];
+    lv_obj_t *hooks[MAX_HOOK_SPRITES];
+    lv_obj_t *hooks_near[MAX_HOOK_SPRITES];
+    lv_obj_t *hooks_active[MAX_HOOK_SPRITES];
+    lv_obj_t *rope_sprite;
+    Icon rope_image;
+    i32 hook_draw_indices[MAX_HOOK_SPRITES];
+    i32 rope_draw_length, rope_draw_angle, nearest_hook;
+    u16 near_zoom;
     lv_obj_t *background_sprite, *finish_line_sprite;
     lv_obj_t *player_sprite, *goal_sprite;
     lv_obj_t *score_images[4];
@@ -60,40 +71,10 @@ typedef struct {
     i32 x, y, vx, vy;
     i32 theta_q8, omega_q8, rope_radius_q8, hook_pull_ms;
     i32 camera_x, last_tick, level, hook_index;
-    u32 failed_at;
-    u8 held, phase, unlocked, shown_phase, player_pose, ignore_next_collision, in_menu;
+    u32 failed_at, rng_state, level_seed;
+    LevelSpec current_level;
+    u8 held, phase, shown_phase, player_pose, ignore_next_collision, in_menu;
 } HookRun;
-
-/* Original START000-START005 level records. Source coordinates are
- * height-normalized; 402 pixels represent one source world unit. */
-static const LevelSpec LEVELS[LEVEL_COUNT] = {
-    {41,122,265,201,1,6,0,0,
-     {{186,56}},
-     {{207,339,60,16},{7,211,60,16},{-6,339,60,16},{48,339,60,16},{101,339,60,16},{154,339,60,16}},
-     {{0,0,0,0},{0,0,0,0}}},
-    {41,122,524,201,2,11,0,0,
-     {{364,23},{186,56}},
-     {{470,339,60,16},{7,211,60,16},{258,339,60,16},{311,339,60,16},{364,339,60,16},{417,339,60,16},{207,339,60,16},{-6,339,60,16},{48,339,60,16},{101,339,60,16},{154,339,60,16}},
-     {{0,0,0,0},{0,0,0,0}}},
-    {41,122,694,201,3,10,0,0,
-     {{549,56},{186,56},{367,56}},
-     {{7,211,60,16},{604,377,60,16},{488,377,60,16},{430,377,60,16},{372,377,60,16},{314,377,60,16},{256,377,60,16},{198,377,60,16},{140,377,60,16},{546,377,60,16}},
-     {{0,0,0,0},{0,0,0,0}}},
-    {54,108,821,201,2,32,0,0,
-     {{139,216},{657,123}},
-     {{767,339,60,16},{23,339,60,16},{709,339,60,16},{102,307,60,16},{115,307,60,16},{115,247,60,16},{102,247,60,16},{785,10,60,16},{652,339,60,16},{595,339,60,16},{308,339,60,16},{251,339,60,16},{194,339,60,16},{136,339,60,16},{537,339,60,16},{480,339,60,16},{423,339,60,16},{366,339,60,16},{553,10,60,16},{612,10,60,16},{669,10,60,16},{727,10,60,16},{206,10,60,16},{-25,10,60,16},{33,10,60,16},{91,10,60,16},{148,10,60,16},{495,10,60,16},{264,10,60,16},{322,10,60,16},{380,10,60,16},{437,10,60,16}},
-     {{0,0,0,0},{0,0,0,0}}},
-    /* START004 uses 10 angled wall obstacles, not rectangular bumpers.
-     * They are kept out of the collision model rather than faked as boxes. */
-    {72,51,570,201,1,0,0,0,
-     {{431,105}},
-     {{0,0,0,0}},
-     {{0,0,0,0},{0,0,0,0}}},
-    {101,80,930,201,4,10,0,0,
-     {{997,89},{227,89},{452,89},{682,89}},
-     {{575,300,60,16},{759,300,60,16},{517,300,60,16},{875,300,60,16},{817,300,60,16},{360,300,60,16},{303,300,60,16},{9,300,60,16},{124,300,60,16},{66,300,60,16}},
-     {{0,0,0,0},{0,0,0,0}}}
-};
 
 /* Quarter-wave sine table in Q15. No libm or floating-point helpers on watch. */
 static const i16 SIN_Q15[65] = {
@@ -159,6 +140,52 @@ static i32 clamp_i32(i32 v, i32 lo, i32 hi) {
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
+}
+static u32 random_next(HookRun *s) {
+    u32 x = s->rng_state;
+    if (!x) x = 0x6d2b79f5u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s->rng_state = x ? x : 0x6d2b79f5u;
+    return s->rng_state;
+}
+static void append_part(LevelSpec *out, const PartDef *part,
+                        const HookPoint *part_hooks, const BumperSpec *part_bumpers,
+                        i32 x_offset) {
+    i32 i;
+    for (i = 0; i < part->hook_count && out->hook_count < MAX_LEVEL_HOOKS; i++) {
+        HookPoint h = part_hooks[part->hook_offset + i];
+        h.x = (i16)(h.x + x_offset);
+        out->hooks[out->hook_count++] = h;
+    }
+    for (i = 0; i < part->bumper_count && out->platform_count < MAX_LEVEL_BUMPERS; i++) {
+        BumperSpec b = part_bumpers[part->bumper_offset + i];
+        b.x = (i16)(b.x + x_offset);
+        out->platforms[out->platform_count++] = b;
+    }
+}
+static void generate_level(HookRun *s) {
+    const PartDef *start, *middle, *finish;
+    LevelSpec *level = &s->current_level;
+    i32 offset;
+    fill8(level, 0, sizeof(*level));
+    s->level_seed = s->rng_state;
+    start = &START_PARTS[random_next(s) % START_PART_COUNT];
+    middle = &MIDDLE_PARTS[random_next(s) % MIDDLE_PART_COUNT];
+    finish = &FINISH_PARTS[random_next(s) % FINISH_PART_COUNT];
+
+    level->start_x = start->spawn_x;
+    level->start_y = start->spawn_y;
+    level->goal_y = SCREEN_H / 2;
+    append_part(level, start, START_HOOKS, START_BUMPERS, 0);
+
+    offset = start->finish_x;
+    append_part(level, middle, MIDDLE_HOOKS, MIDDLE_BUMPERS, offset);
+    offset += middle->finish_x;
+    append_part(level, finish, FINISH_HOOKS, FINISH_BUMPERS, offset);
+    level->goal_x = (i16)(offset + finish->finish_x);
+    level->background_id = (u8)(random_next(s) & 1u);
 }
 static lv_obj_t *make_decor(lv_obj_t *parent, i32 x, i32 y, i32 w, i32 h, i32 radius, u16 color) {
     lv_obj_t *o = mk_box(parent, x, y, w, h, radius, color);
