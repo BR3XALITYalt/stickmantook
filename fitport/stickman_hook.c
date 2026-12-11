@@ -49,6 +49,7 @@ typedef struct {
     lv_timer_t *timer;
     char level_text[TXT_MAX], status_text[TXT_MAX], next_text[TXT_MAX];
     i32 x, y, vx, vy;
+    i32 speed_mul_q8;
     i32 theta_q8, omega_q8, rope_radius;
     i32 camera_x, last_tick, level, hook_index;
     u8 held, phase, unlocked, shown_phase;
@@ -153,11 +154,20 @@ static void render_level_label(HookRun *s) {
     set_txt(s->level_label, s->level_text, b);
 }
 static void render_status(HookRun *s) {
+    char b[TXT_MAX];
+    char *p;
     const char *message = "HOLD TO SWING / RELEASE";
     if (s->phase == PHASE_WON) message = "LEVEL CLEAR - TAP NEXT";
     else if (s->phase == PHASE_FAILED) message = "MISSED - TAP TO RETRY";
     else if (s->phase == PHASE_ALL_DONE) message = "ALL 6 COMPLETE";
-    else if (s->hook_index >= 0) message = "SWINGING - LET GO";
+    else if (s->hook_index >= 0 || s->speed_mul_q8 > 256) {
+        u32 hundredths = ((u32)s->speed_mul_q8 * 100u + 128u) / 256u;
+        p = put(b, s->hook_index >= 0 ? "SWING x" : "BOOST x");
+        p = putn(p, hundredths / 100u, 1);
+        p = put(p, ".");
+        putn(p, hundredths % 100u, 2);
+        message = b;
+    }
     set_txt(s->status_label, s->status_text, message);
     set_txt(s->next_label, s->next_text, s->phase == PHASE_ALL_DONE ? "DONE" : "NEXT");
     if (s->shown_phase != s->phase) {
@@ -177,6 +187,7 @@ static void reset_level(HookRun *s) {
     s->x = (i32)level->start_x << 8;
     s->y = (i32)level->start_y << 8;
     s->vx = 0; s->vy = 0;
+    s->speed_mul_q8 = 256;
     s->theta_q8 = 0; s->omega_q8 = 0; s->rope_radius = 0;
     s->camera_x = 0; s->hook_index = -1;
     s->held = 0; s->phase = PHASE_PLAY;
@@ -255,6 +266,11 @@ static void release_hook(HookRun *s) {
         s->vx = mul_q15(tangent_speed_q8, cs);
         s->vy = mul_q15(-tangent_speed_q8, sn);
     }
+    /* Each clean release compounds the launch multiplier, capped at 3x. */
+    s->speed_mul_q8 = s->speed_mul_q8 * 5 / 4;
+    if (s->speed_mul_q8 > 768) s->speed_mul_q8 = 768;
+    s->vx = s->vx * s->speed_mul_q8 / 256;
+    s->vy = s->vy * s->speed_mul_q8 / 256;
     s->vx = clamp_i32(s->vx, -1100 * 256, 1100 * 256);
     s->vy = clamp_i32(s->vy, -1100 * 256, 1100 * 256);
     s->hook_index = -1;
@@ -271,9 +287,12 @@ static void check_platforms(HookRun *s, i32 old_y) {
         i32 right = (i32)(p->x + p->w + PLAYER_RADIUS);
         i32 px = s->x >> 8;
         if (old_y + (12 << 8) <= top && s->y + (12 << 8) >= top && px >= left && px <= right) {
+            /* The grey pads are spring bumpers, not ordinary floors. */
             s->y = top - (12 << 8);
-            s->vy = 0;
-            s->vx = s->vx * 3 / 4;
+            s->vy = -clamp_i32(s->vy * 5 / 4, 420 * 256, 950 * 256);
+            s->vx = clamp_i32(s->vx * 5 / 4, -1100 * 256, 1100 * 256);
+            s->speed_mul_q8 = s->speed_mul_q8 * 5 / 4;
+            if (s->speed_mul_q8 > 768) s->speed_mul_q8 = 768;
             return;
         }
     }
