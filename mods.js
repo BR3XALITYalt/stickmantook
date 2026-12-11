@@ -2,9 +2,22 @@
   "use strict";
 
   // Shared settings are read by the game's physics code.
+  // The game uses world units per second. For an MPH display, one world
+  // unit is treated as one meter; the reading is therefore physics-derived
+  // and uses this explicit scale assumption.
+  const GAME_UNITS_PER_METER = 1;
+  const METERS_PER_SECOND_TO_MPH = 2.236936292;
+  let speedReadout = null;
+
   const settings = window.__stickmanHookMods = Object.assign({
     removeVelocityCap: true,
-    traceHookPath: false
+    traceHookPath: false,
+    currentSpeedMph: 0,
+    updateSpeed(gameUnitsPerSecond) {
+      const value = Number.isFinite(gameUnitsPerSecond) ? Math.max(0, gameUnitsPerSecond) : 0;
+      this.currentSpeedMph = value / GAME_UNITS_PER_METER * METERS_PER_SECOND_TO_MPH;
+      if (speedReadout) speedReadout.textContent = this.currentSpeedMph.toFixed(1) + " MPH";
+    }
   }, window.__stickmanHookMods || {});
 
   function createMenu() {
@@ -12,6 +25,26 @@
 
     const style = document.createElement("style");
     style.textContent = `
+      #stickman-speedometer {
+        position: fixed;
+        z-index: 2147483646;
+        left: 14px;
+        bottom: 14px;
+        box-sizing: border-box;
+        min-width: 124px;
+        padding: 9px 12px;
+        border: 1px solid rgba(255, 255, 255, .3);
+        border-radius: 6px;
+        background: rgba(18, 18, 18, .88);
+        color: #fff;
+        font-family: Arial, sans-serif;
+        font-size: 17px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        text-align: center;
+        pointer-events: none;
+        text-shadow: 0 1px 2px #000;
+      }
       #stickman-mod-toggle,
       #stickman-mod-panel {
         position: fixed;
@@ -107,7 +140,13 @@
       }
     });
 
-    document.body.append(toggle, panel);
+    const speedometer = document.createElement("output");
+    speedometer.id = "stickman-speedometer";
+    speedometer.setAttribute("aria-label", "Current physics speed");
+    speedometer.textContent = settings.currentSpeedMph.toFixed(1) + " MPH";
+    speedReadout = speedometer;
+
+    document.body.append(speedometer, toggle, panel);
   }
 
   if (document.readyState === "loading") {
