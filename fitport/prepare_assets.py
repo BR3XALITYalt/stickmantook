@@ -84,7 +84,8 @@ def format_array(name: str, payload: bytes) -> str:
 
 
 WEBPACK_ASSET_MODULES = {
-    "BACKGROUND": 54,
+    "BACKGROUND_0": 54,
+    "BACKGROUND_1": 18,
     "HOOK": 57,
     "HOOK_NEAR": 58,
     "HOOK_ACTIVE": 59,
@@ -192,8 +193,10 @@ def main(output: Path) -> None:
     bundle = (ROOT / "bundle.js").read_text(encoding="utf-8")
     for name, module_id in WEBPACK_ASSET_MODULES.items():
         original = _load_bundle_image(bundle, module_id)
-        if name == "BACKGROUND":
-            image = ImageOps.fit(original, (64, 96), method=Image.Resampling.LANCZOS)
+        if name.startswith("BACKGROUND_"):
+            # Keep the complete original vertical bitmap; the old fit operation
+            # cropped most of its height and produced the wrong composition.
+            image = original.resize((62, 96), Image.Resampling.LANCZOS)
         elif name == "FINISH_LINE":
             image = ImageOps.fit(original, (4, 96), method=Image.Resampling.LANCZOS)
         else:
