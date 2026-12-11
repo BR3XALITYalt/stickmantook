@@ -6,9 +6,9 @@
 #include "generated_assets.h"
 typedef short i16;
 
-#define MAX_HOOK_SPRITES 12
+#define MAX_HOOK_SPRITES 16
 #define MAX_PLATFORM_SPRITES 40
-#define ROPE_MAX_LENGTH 1024
+#define ROPE_MAX_LENGTH 2048
 #define SAVE_PATH "/user/hookrun.sav"
 #define SAVE_MAGIC 0x50564c32u
 #define GRAVITY SCREEN_H
@@ -29,7 +29,6 @@ typedef short i16;
 #define PHASE_PLAY 0
 #define PHASE_WON 1
 #define PHASE_FAILED 2
-#define PHASE_ALL_DONE 3
 
 typedef struct { i16 x, y; } HookPoint;
 typedef struct { i16 x, y, w, h, rotation, bounce_q8, bounce_angle; } BumperSpec;
@@ -141,6 +140,32 @@ static i32 clamp_i32(i32 v, i32 lo, i32 hi) {
     if (v > hi) return hi;
     return v;
 }
+static i32 bumper_angle_index(const BumperSpec *p) {
+    return ((i32)p->rotation * 256 / 3600) & 255;
+}
+static void world_to_bumper(const BumperSpec *p, i32 x, i32 y, i32 *lx, i32 *ly) {
+    i32 a = bumper_angle_index(p), sn = sin_q15(a), cs = cos_q15(a);
+    i32 dx = x - p->x, dy = y - p->y;
+    *lx = mul_q15(dx, cs) + mul_q15(dy, sn);
+    *ly = -mul_q15(dx, sn) + mul_q15(dy, cs);
+}
+static void bumper_to_world(const BumperSpec *p, i32 x, i32 y, i32 *wx, i32 *wy) {
+    i32 a = bumper_angle_index(p), sn = sin_q15(a), cs = cos_q15(a);
+    *wx = p->x + mul_q15(x, cs) - mul_q15(y, sn);
+    *wy = p->y + mul_q15(x, sn) + mul_q15(y, cs);
+}
+static i32 vector_angle_deci(i32 dx, i32 dy) {
+    i32 a, best = 0, best_dot = -2147480000;
+    for (a = 0; a < 256; a++) {
+        i32 dot = dx * cos_q15(a) + dy * sin_q15(a);
+        if (dot > best_dot) { best_dot = dot; best = a; }
+    }
+    return best * 3600 / 256;
+}
+static i32 positive_angle_deci(i32 angle) {
+    angle %= 3600;
+    return angle < 0 ? angle + 3600 : angle;
+}
 static u32 random_next(HookRun *s) {
     u32 x = s->rng_state;
     if (!x) x = 0x6d2b79f5u;
@@ -218,22 +243,16 @@ static void set_player_pose(HookRun *s, u8 pose) {
 static void render_level_label(HookRun *s) {
     char b[TXT_MAX];
     char *p;
-    if (s->phase == PHASE_ALL_DONE) {
-        set_txt(s->level_label, s->level_text, "ALL LEVELS");
-        return;
-    }
     p = put(b, "LEVEL ");
     p = putn(p, (u32)(s->level + 1), 1);
-    p = put(p, " / 6");
     set_txt(s->level_label, s->level_text, b);
 }
 static void render_status(HookRun *s) {
     const char *message = "HOLD TO SWING / RELEASE";
     if (s->phase == PHASE_WON) message = "LEVEL CLEAR - TAP NEXT";
     else if (s->phase == PHASE_FAILED) message = "MISSED - TAP TO RETRY";
-    else if (s->phase == PHASE_ALL_DONE) message = "ALL 6 COMPLETE";
     set_txt(s->status_label, s->status_text, message);
-    set_txt(s->next_label, s->next_text, s->phase == PHASE_ALL_DONE ? "DONE" : "NEXT");
+    set_txt(s->next_label, s->next_text, "NEXT");
     if (s->shown_phase != s->phase) {
         set_bg_color(s->next_button, s->phase == PHASE_WON ? C_BTN : C_BTN_OFF);
         s->shown_phase = s->phase;
@@ -256,7 +275,7 @@ static const Icon *score_glyph(u32 digit) {
     }
 }
 static void render_score(HookRun *s) {
-    const LevelSpec *level = &LEVELS[s->level];
+    const LevelSpec *level = &s->current_level;
     i32 range = level->goal_x - level->start_x;
     i32 progress = range > 0 ? ((s->x >> 8) - level->start_x) * 100 / range : 0;
     u32 digits[4];
@@ -276,12 +295,12 @@ static void render_score(HookRun *s) {
 static void save_progress(HookRun *s) {
     ProgressFile f;
     f.magic = SAVE_MAGIC;
-    f.unlocked = s->unlocked;
-    f.reserved[0] = 0; f.reserved[1] = 0; f.reserved[2] = 0;
+    f.level_number = (u32)s->level;
+    f.level_seed = s->level_seed;
     blob_save(SAVE_PATH, &f, sizeof(f));
 }
 static void reset_level(HookRun *s) {
-    const LevelSpec *level = &LEVELS[s->level];
+    const LevelSpec *level = &s->current_level;
     if (s->background_sprite)
         lv_img_set_src(s->background_sprite, level->background_id ?
                        &HOOKRUN_BACKGROUND_1_IMAGE : &HOOKRUN_BACKGROUND_0_IMAGE);
@@ -291,33 +310,30 @@ static void reset_level(HookRun *s) {
     s->theta_q8 = 0; s->omega_q8 = 0; s->rope_radius_q8 = 0; s->hook_pull_ms = 0;
     s->camera_x = 0; s->hook_index = -1;
     s->held = 0; s->phase = PHASE_PLAY;
+    s->nearest_hook = -1;
+    s->near_zoom = 102;
+    s->rope_draw_length = -1;
+    s->rope_draw_angle = -1;
     set_player_pose(s, POSE_SPAWN);
     render_level_label(s);
     render_status(s);
 }
 static void start_next_level(HookRun *s) {
     if (s->phase != PHASE_WON) return;
-    if (s->level + 1 >= LEVEL_COUNT) {
-        s->phase = PHASE_ALL_DONE;
-        render_level_label(s);
-        render_status(s);
-        return;
-    }
-    if (s->level + 1 >= s->unlocked) return;
-    s->level++;
+    if (s->level < 2147483000) s->level++;
+    generate_level(s);
+    save_progress(s);
     reset_level(s);
 }
+
 static void mark_won(HookRun *s) {
     s->phase = PHASE_WON;
-    s->held = 0; s->hook_index = -1; s->omega_q8 = 0; s->rope_radius_q8 = 0; s->hook_pull_ms = 0;
+    s->held = 0; s->hook_index = -1; s->omega_q8 = 0;
+    s->rope_radius_q8 = 0; s->hook_pull_ms = 0;
     set_player_pose(s, POSE_VICTORY);
-    if (s->unlocked < s->level + 2) {
-        s->unlocked = (u8)(s->level + 2);
-        if (s->unlocked > LEVEL_COUNT) s->unlocked = LEVEL_COUNT;
-        save_progress(s);
-    }
     render_status(s);
 }
+
 static void mark_failed(HookRun *s) {
     s->phase = PHASE_FAILED;
     s->failed_at = lv_tick_get();
@@ -329,7 +345,7 @@ static void mark_failed(HookRun *s) {
 /* The original selects the nearest hook every frame and has no range cutoff.
  * Refine the angle to fractional table steps to avoid snapping at attachment. */
 static void try_attach(HookRun *s) {
-    const LevelSpec *level = &LEVELS[s->level];
+    const LevelSpec *level = &s->current_level;
     i32 px = s->x >> 8, py = s->y >> 8;
     i32 best_distance_sq = 2147480000, best_index = -1, i;
     for (i = 0; i < level->hook_count; i++) {
@@ -392,69 +408,101 @@ static void release_hook(HookRun *s) {
     s->hook_pull_ms = 0;
 }
 
-static void check_platforms(HookRun *s, i32 old_x, i32 old_y) {
-    const LevelSpec *level = &LEVELS[s->level];
+static void check_platforms(HookRun *s) {
+    const LevelSpec *level = &s->current_level;
+    const i32 minimum = (SCREEN_H * 256) / 10;
+    const i32 maximum = SCREEN_H * 3 * 256;
     i32 i;
-    if (s->vy < 0) return;
     for (i = 0; i < level->platform_count; i++) {
-        const RectSpec *p = &level->platforms[i];
-        i32 top = (i32)p->y << 8;
-        i32 left = ((i32)p->x - PLAYER_RADIUS) << 8;
-        i32 right = ((i32)(p->x + p->w + PLAYER_RADIUS)) << 8;
-        i32 old_bottom = old_y + (PLAYER_HALF_HEIGHT << 8);
-        i32 new_bottom = s->y + (PLAYER_HALF_HEIGHT << 8);
-        i32 dy = s->y - old_y;
-        if (dy > 0 && old_bottom <= top && new_bottom >= top) {
-            i32 hit_x = old_x + ((s->x - old_x) * (top - old_bottom)) / dy;
-            if (hit_x >= left && hit_x <= right) {
-                i32 speed = s->vy * 6 / 5;
-                i32 minimum = (SCREEN_H * 256) / 10;
-                i32 maximum = SCREEN_H * 3 * 256;
-                s->x = hit_x;
-                s->y = top - (PLAYER_HALF_HEIGHT << 8);
-                speed = clamp_i32(speed, minimum, maximum);
-                s->vy = -speed;
-                return;
-            }
+        const BumperSpec *p = &level->platforms[i];
+        i32 px = s->x >> 8, py = s->y >> 8, lx, ly;
+        i32 half_w = p->w / 2, half_h = p->h / 2;
+        i32 near_x, near_y, dx, dy, use_y, face;
+        i32 local_vx, local_vy, velocity, magnitude, wx, wy;
+        i32 angle, sn, cs;
+
+        world_to_bumper(p, px, py, &lx, &ly);
+        near_x = clamp_i32(lx, -half_w, half_w);
+        near_y = clamp_i32(ly, -half_h, half_h);
+        dx = lx - near_x; dy = ly - near_y;
+        if (dx * dx + dy * dy > PLAYER_RADIUS * PLAYER_RADIUS) continue;
+
+        use_y = abs_i32(ly) - half_h > abs_i32(lx) - half_w;
+        face = use_y ? (ly >= 0 ? half_h + PLAYER_RADIUS : -half_h - PLAYER_RADIUS)
+                     : (lx >= 0 ? half_w + PLAYER_RADIUS : -half_w - PLAYER_RADIUS);
+        if (use_y) ly = face;
+        else lx = face;
+
+        angle = bumper_angle_index(p);
+        sn = sin_q15(angle); cs = cos_q15(angle);
+        local_vx = mul_q15(s->vx, cs) + mul_q15(s->vy, sn);
+        local_vy = -mul_q15(s->vx, sn) + mul_q15(s->vy, cs);
+        velocity = use_y ? local_vy : local_vx;
+
+        if (p->bounce_q8 < 0) {
+            magnitude = mul_div_i32(-p->bounce_q8, SCREEN_H, 256);
+            velocity = velocity > 0 ? -magnitude : magnitude;
+        } else {
+            i32 bounce = p->bounce_q8 ? p->bounce_q8 : 307;
+            velocity = -(velocity * bounce) / 256;
         }
+        magnitude = clamp_i32(abs_i32(velocity), minimum, maximum);
+        velocity = velocity < 0 ? -magnitude : magnitude;
+        if (use_y) local_vy = velocity;
+        else local_vx = velocity;
+
+        s->vx = mul_q15(local_vx, cs) - mul_q15(local_vy, sn);
+        s->vy = mul_q15(local_vx, sn) + mul_q15(local_vy, cs);
+        if (p->bounce_angle != -32768) {
+            i32 speed = (i32)isqrt_u32((u32)((s->vx / 16) * (s->vx / 16) +
+                                               (s->vy / 16) * (s->vy / 16))) * 16;
+            i32 target = ((i32)p->bounce_angle * 256 / 3600) & 255;
+            s->vx = mul_q15(speed, cos_q15(target));
+            s->vy = mul_q15(speed, sin_q15(target));
+        }
+        bumper_to_world(p, lx, ly, &wx, &wy);
+        s->x = wx << 8;
+        s->y = wy << 8;
+        return;
     }
 }
 
 static void check_swing_bumpers(HookRun *s) {
-    const LevelSpec *level = &LEVELS[s->level];
+    const LevelSpec *level = &s->current_level;
     i32 px = s->x >> 8, py = s->y >> 8, i;
     if (s->ignore_next_collision) return;
     for (i = 0; i < level->platform_count; i++) {
-        const RectSpec *p = &level->platforms[i];
-        i32 closest_x = clamp_i32(px, p->x, p->x + p->w);
-        i32 closest_y = clamp_i32(py, p->y, p->y + p->h);
-        i32 dx = px - closest_x, dy = py - closest_y;
-        if (dx * dx + dy * dy <= PLAYER_RADIUS * PLAYER_RADIUS) {
-            i32 radius_px = s->rope_radius_q8 >> 8;
-            s->theta_q8 -= s->omega_q8 / 60;
-            s->omega_q8 = -(s->omega_q8 * 6 / 5);
-            if (radius_px < 1) radius_px = 1;
-            /* Match the original hooked-bumper cap of three world units/s. */
-            if (radius_px * s->omega_q8 / 10430 > SCREEN_H * 3)
-                s->omega_q8 = (SCREEN_H * 3 * 10430) / radius_px;
-            s->ignore_next_collision = 1;
-            return;
+        const BumperSpec *p = &level->platforms[i];
+        i32 lx, ly, half_w = p->w / 2, half_h = p->h / 2;
+        i32 near_x, near_y, dx, dy, radius_px, incoming;
+        world_to_bumper(p, px, py, &lx, &ly);
+        near_x = clamp_i32(lx, -half_w, half_w);
+        near_y = clamp_i32(ly, -half_h, half_h);
+        dx = lx - near_x; dy = ly - near_y;
+        if (dx * dx + dy * dy > PLAYER_RADIUS * PLAYER_RADIUS) continue;
+
+        radius_px = s->rope_radius_q8 >> 8;
+        incoming = s->omega_q8;
+        s->theta_q8 -= incoming / 60;
+        if (p->bounce_q8 < 0 && s->rope_radius_q8 > 0) {
+            i32 force_q8 = -p->bounce_q8 * SCREEN_H;
+            i32 speed = mul_div_i32(force_q8, 10430, s->rope_radius_q8);
+            s->omega_q8 = incoming > 0 ? -speed : speed;
+        } else {
+            i32 bounce = p->bounce_q8 ? p->bounce_q8 : 307;
+            s->omega_q8 = -(incoming * bounce) / 256;
         }
+        if (radius_px < 1) radius_px = 1;
+        if (radius_px * s->omega_q8 / 10430 > SCREEN_H * 3)
+            s->omega_q8 = (SCREEN_H * 3 * 10430) / radius_px;
+        s->ignore_next_collision = 1;
+        return;
     }
 }
 
-static int hit_hazard(HookRun *s) {
-    const LevelSpec *level = &LEVELS[s->level];
-    i32 px = s->x >> 8, py = s->y >> 8, i;
-    for (i = 0; i < level->hazard_count; i++) {
-        const RectSpec *h = &level->hazards[i];
-        if (px + PLAYER_RADIUS > h->x && px - PLAYER_RADIUS < h->x + h->w &&
-            py + PLAYER_HALF_HEIGHT > h->y && py - PLAYER_HALF_HEIGHT < h->y + h->h) return 1;
-    }
-    return 0;
-}
+
 static void simulate_step(HookRun *s, i32 dt) {
-    const LevelSpec *level = &LEVELS[s->level];
+    const LevelSpec *level = &s->current_level;
     if (s->phase != PHASE_PLAY) return;
     if (s->held && s->hook_index < 0) try_attach(s);
     if (s->hook_index >= 0) {
@@ -491,14 +539,12 @@ static void simulate_step(HookRun *s, i32 dt) {
             else set_player_pose(s, POSE_HOOKED2);
         }
     } else {
-        i32 old_x = s->x, old_y = s->y;
         /* AIR_FRICTION is zero in the original game. */
         s->vy += GRAVITY * 256 * dt / 1000;
         s->x += s->vx * dt / 1000;
         s->y += s->vy * dt / 1000;
-        check_platforms(s, old_x, old_y);
+        check_platforms(s);
     }
-    if (hit_hazard(s)) { mark_failed(s); return; }
     {
         i32 px = s->x >> 8, py = s->y >> 8;
         if (px >= level->goal_x) { mark_won(s); return; }
@@ -517,42 +563,75 @@ static void simulate(HookRun *s, i32 dt) {
         simulate_step(s, base + (n < remainder ? 1 : 0));
 }
 
-static void render_world(HookRun *s) {
-    const LevelSpec *level = &LEVELS[s->level];
+static void render_world(HookRun *s, i32 dt) {
+    const LevelSpec *level = &s->current_level;
     i32 player_x = s->x >> 8, player_y = s->y >> 8;
     i32 camera = player_x - CAMERA_ANCHOR;
-    i32 screen_x, i;
+    i32 screen_x, i, visible = 0;
+    i32 nearest = -1, nearest_distance_sq = 2147480000;
     if (camera < 0) camera = 0;
     s->camera_x = camera;
     screen_x = player_x - camera;
 
-    for (i = 0; i < MAX_PLATFORMS; i++) {
-        if (i < level->platform_count) {
-            const RectSpec *p = &level->platforms[i];
-            show_image(s->platforms[i], p->x - camera + (p->w - 80) / 2, p->y + p->h / 2 - 13);
-        } else hide_box(s->platforms[i]);
+    for (i = 0; i < level->platform_count && visible < MAX_PLATFORM_SPRITES; i++) {
+        const BumperSpec *p = &level->platforms[i];
+        i32 extent = (i32)isqrt_u32((u32)(p->w * p->w + p->h * p->h)) / 2 + 8;
+        if (p->x + extent < camera || p->x - extent > camera + SCREEN_W) continue;
+        show_image(s->platforms[visible], p->x - camera - 40, p->y - 10);
+        HOOKRUN_IMG_SET_PIVOT(s->platforms[visible], 40, 10);
+        HOOKRUN_IMG_SET_ANGLE(s->platforms[visible], positive_angle_deci(p->rotation));
+        visible++;
     }
+    for (i = visible; i < MAX_PLATFORM_SPRITES; i++) hide_box(s->platforms[i]);
 
-    {
-        i32 nearest = -1, nearest_distance_sq = 2147480000;
-        for (i = 0; i < level->hook_count; i++) {
-            i32 dx = player_x - level->hooks[i].x;
-            i32 dy = player_y - level->hooks[i].y;
-            i32 distance_sq = dx * dx + dy * dy;
-            if (distance_sq < nearest_distance_sq) {
-                nearest_distance_sq = distance_sq;
-                nearest = i;
-            }
+    for (i = 0; i < level->hook_count; i++) {
+        i32 dx = player_x - level->hooks[i].x;
+        i32 dy = player_y - level->hooks[i].y;
+        i32 distance_sq = dx * dx + dy * dy;
+        if (distance_sq < nearest_distance_sq) {
+            nearest_distance_sq = distance_sq;
+            nearest = i;
         }
-        for (i = 0; i < MAX_HOOKS; i++) {
-            if (i < level->hook_count) {
-                const HookPoint *h = &level->hooks[i];
-                const Icon *image = &HOOKRUN_HOOK_IMAGE;
-                if (s->hook_index == i) image = &HOOKRUN_HOOK_ACTIVE_IMAGE;
-                else if (nearest == i) image = &HOOKRUN_HOOK_NEAR_IMAGE;
-                lv_img_set_src(s->hooks[i], image);
-                show_image(s->hooks[i], h->x - camera - 14, h->y - 14);
-            } else hide_box(s->hooks[i]);
+    }
+    if (nearest != s->nearest_hook) {
+        s->nearest_hook = nearest;
+        s->near_zoom = 102;
+    }
+    s->near_zoom = (u16)clamp_i32((i32)s->near_zoom + (5 * dt * 256) / 1000, 102, 256);
+
+    visible = 0;
+    for (i = 0; i < MAX_HOOK_SPRITES; i++) s->hook_draw_indices[i] = -1;
+    for (i = 0; i < level->hook_count; i++) {
+        i32 hx = level->hooks[i].x - camera;
+        if (hx < -40 || hx > SCREEN_W + 40) continue;
+        if (visible < MAX_HOOK_SPRITES) s->hook_draw_indices[visible++] = i;
+    }
+    {
+        i32 nearest_drawn = 0;
+        for (i = 0; i < visible; i++)
+            if (s->hook_draw_indices[i] == nearest) nearest_drawn = 1;
+        if (nearest >= 0 && !nearest_drawn) {
+            i32 slot = visible < MAX_HOOK_SPRITES ? visible++ : MAX_HOOK_SPRITES - 1;
+            s->hook_draw_indices[slot] = nearest;
+        }
+    }
+    for (i = 0; i < MAX_HOOK_SPRITES; i++) {
+        i32 source_index = s->hook_draw_indices[i];
+        if (source_index >= 0) {
+            const HookPoint *h = &level->hooks[source_index];
+            i32 hx = h->x - camera - 14, hy = h->y - 14;
+            show_image(s->hooks[i], hx, hy);
+            if (source_index == nearest) {
+                show_image(s->hooks_near[i], hx, hy);
+                HOOKRUN_IMG_SET_ZOOM(s->hooks_near[i], s->near_zoom);
+            } else hide_box(s->hooks_near[i]);
+            if (source_index == s->hook_index)
+                show_image(s->hooks_active[i], hx, hy);
+            else hide_box(s->hooks_active[i]);
+        } else {
+            hide_box(s->hooks[i]);
+            hide_box(s->hooks_near[i]);
+            hide_box(s->hooks_active[i]);
         }
     }
 
@@ -564,15 +643,24 @@ static void render_world(HookRun *s) {
         i32 hx = h->x - camera;
         i32 dx = screen_x - hx;
         i32 dy = player_y - h->y;
-        for (i = 0; i < ROPE_SEGMENTS; i++) {
-            i32 part = i;
-            i32 wx = hx + dx * part / (ROPE_SEGMENTS - 1);
-            i32 wy = h->y + dy * part / (ROPE_SEGMENTS - 1);
-            show_box(s->rope[i], wx - 2, wy - 2, 4, 4);
+        i32 length = (i32)isqrt_u32((u32)(dx * dx + dy * dy));
+        i32 angle = vector_angle_deci(dx, dy);
+        if (length < 1) length = 1;
+        if (length > ROPE_MAX_LENGTH) length = ROPE_MAX_LENGTH;
+        if (length != s->rope_draw_length) {
+            s->rope_image.hdr = HOOKRUN_HDR_I4(length, 1);
+            s->rope_image.data_size = 64u + (u32)((length + 1) / 2);
+            s->rope_image.data = HOOKRUN_ROPE_DATA;
+            s->rope_image.pad = 0;
+            lv_img_set_src(s->rope_sprite, &s->rope_image);
+            s->rope_draw_length = length;
         }
-    } else {
-        for (i = 0; i < ROPE_SEGMENTS; i++) hide_box(s->rope[i]);
-    }
+        if (angle != s->rope_draw_angle) {
+            HOOKRUN_IMG_SET_ANGLE(s->rope_sprite, angle);
+            s->rope_draw_angle = angle;
+        }
+        show_image(s->rope_sprite, hx, h->y);
+    } else hide_box(s->rope_sprite);
 
     show_image(s->player_sprite, screen_x - 15, player_y - 20);
     render_score(s);
@@ -613,7 +701,7 @@ static void hook_tick(lv_timer_t *timer) {
     simulate(s, dt);
     if (s->phase == PHASE_FAILED && (u32)(now - s->failed_at) >= FAIL_RESTART_MS)
         reset_level(s);
-    render_world(s);
+    render_world(s, dt);
     render_status(s);
 }
 
@@ -643,11 +731,17 @@ static void *hook_create(lv_obj_t *root) {
     lv_obj_clear_flag(s->game_root, FL_CLICKABLE);
     s->level = 0;
     s->hook_index = -1;
-    s->unlocked = 1;
+    s->nearest_hook = -1;
     s->shown_phase = 255;
-    if (blob_load(SAVE_PATH, &saved, sizeof(saved)) &&
-        saved.magic == SAVE_MAGIC && saved.unlocked >= 1 && saved.unlocked <= LEVEL_COUNT)
-        s->unlocked = saved.unlocked;
+    s->rng_state = lv_tick_get() ^ 0x9e3779b9u;
+    if (!s->rng_state) s->rng_state = 0x6d2b79f5u;
+    if (blob_load(SAVE_PATH, &saved, sizeof(saved)) && saved.magic == SAVE_MAGIC) {
+        s->level = (i32)saved.level_number;
+        s->rng_state = saved.level_seed;
+        if (!s->rng_state) s->rng_state = 0x6d2b79f5u;
+    }
+    generate_level(s);
+    save_progress(s);
 
     s->background_sprite = lv_img_create(s->game_root);
     lv_img_set_src(s->background_sprite, &HOOKRUN_BACKGROUND_0_IMAGE);
@@ -662,21 +756,41 @@ static void *hook_create(lv_obj_t *root) {
     lv_obj_add_flag(s->field, FL_CLICKABLE);
     lv_obj_add_event_cb(s->field, field_touch, 0, s);
 
-    for (i = 0; i < MAX_PLATFORMS; i++) {
+    s->rope_sprite = lv_img_create(s->game_root);
+    lv_img_set_src(s->rope_sprite, &HOOKRUN_ROPE_IMAGE);
+    HOOKRUN_IMG_SET_PIVOT(s->rope_sprite, 0, 0);
+    lv_obj_clear_flag(s->rope_sprite, FL_CLICKABLE);
+    hide_box(s->rope_sprite);
+    s->rope_draw_length = -1;
+    s->rope_draw_angle = -1;
+
+    for (i = 0; i < MAX_PLATFORM_SPRITES; i++) {
         s->platforms[i] = lv_img_create(s->game_root);
         lv_img_set_src(s->platforms[i], &HOOKRUN_BUMPER_IMAGE);
+        HOOKRUN_IMG_SET_PIVOT(s->platforms[i], 40, 10);
         lv_obj_clear_flag(s->platforms[i], FL_CLICKABLE);
         hide_box(s->platforms[i]);
     }
 
-    for (i = 0; i < ROPE_SEGMENTS; i++)
-        s->rope[i] = make_decor(root, 0, 0, 4, 4, 0, C_WHITE);
-
-    for (i = 0; i < MAX_HOOKS; i++) {
+    for (i = 0; i < MAX_HOOK_SPRITES; i++) {
         s->hooks[i] = lv_img_create(s->game_root);
-        lv_img_set_src(s->hooks[i], &HOOKRUN_HOOK_NEAR_IMAGE);
+        lv_img_set_src(s->hooks[i], &HOOKRUN_HOOK_IMAGE);
+        HOOKRUN_IMG_SET_PIVOT(s->hooks[i], 14, 14);
         lv_obj_clear_flag(s->hooks[i], FL_CLICKABLE);
         hide_box(s->hooks[i]);
+
+        s->hooks_near[i] = lv_img_create(s->game_root);
+        lv_img_set_src(s->hooks_near[i], &HOOKRUN_HOOK_NEAR_IMAGE);
+        HOOKRUN_IMG_SET_PIVOT(s->hooks_near[i], 14, 14);
+        HOOKRUN_IMG_SET_ZOOM(s->hooks_near[i], 102);
+        lv_obj_clear_flag(s->hooks_near[i], FL_CLICKABLE);
+        hide_box(s->hooks_near[i]);
+
+        s->hooks_active[i] = lv_img_create(s->game_root);
+        lv_img_set_src(s->hooks_active[i], &HOOKRUN_HOOK_ACTIVE_IMAGE);
+        HOOKRUN_IMG_SET_PIVOT(s->hooks_active[i], 14, 14);
+        lv_obj_clear_flag(s->hooks_active[i], FL_CLICKABLE);
+        hide_box(s->hooks_active[i]);
     }
 
     s->finish_line_sprite = lv_img_create(s->game_root);
@@ -726,7 +840,7 @@ static void *hook_create(lv_obj_t *root) {
     s->timer = lv_timer_create(hook_tick, TIMER_PERIOD, s);
     s->last_tick = (i32)lv_tick_get();
     reset_level(s);
-    render_world(s);
+    render_world(s, 0);
     return s;
 }
 static int hook_back(void *state) { (void)state; return 0; }
