@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 from PIL import Image
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "images"
@@ -40,15 +41,32 @@ def fit_canvas(image: Image.Image, width: int, height: int, margin: int = 1) -> 
     return canvas
 
 
-def encode_true_color_alpha(image: Image.Image) -> bytes:
-    """LVGL 8 TRUE_COLOR_ALPHA at RGB565: little-endian RGB565 + alpha byte."""
-    body = bytearray()
-    for r, g, b, a in image.getdata():
-        rgb565 = ((r * 31 + 127) // 255) << 11
-        rgb565 |= ((g * 63 + 127) // 255) << 5
-        rgb565 |= (b * 31 + 127) // 255
-        body.extend((rgb565 & 255, rgb565 >> 8, a))
-    return bytes(body)
+def encode_indexed4(image: Image.Image) -> bytes:
+    """LVGL INDEXED_4BIT: opaque 15-colour palette plus transparent index zero."""
+    rgba = np.asarray(image.convert("RGBA"), dtype=np.uint8)
+    alpha = rgba[:, :, 3]
+    visible = alpha >= 128
+    if not visible.any():
+        raise ValueError("Sprite has no opaque pixels")
+    rgb = Image.fromarray(rgba[:, :, :3], "RGB")
+    quantized = rgb.quantize(colors=15, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    palette = quantized.getpalette()[:45]
+    palette_bytes = bytearray(64)
+    for index in range(15):
+        r, g, b = palette[index * 3:index * 3 + 3]
+        base = (index + 1) * 4
+        palette_bytes[base:base + 4] = bytes((b, g, r, 255))
+    indices = np.asarray(quantized, dtype=np.uint8).copy()
+    indices[visible] += 1
+    indices[~visible] = 0
+    height, width = indices.shape
+    stride = (width + 1) // 2
+    pixels = bytearray(height * stride)
+    for y in range(height):
+        for x in range(width):
+            value = int(indices[y, x])
+            pixels[y * stride + x // 2] |= value << (4 if x % 2 == 0 else 0)
+    return bytes(palette_bytes) + bytes(pixels)
 
 
 def format_array(name: str, payload: bytes) -> str:
@@ -77,21 +95,21 @@ def main(output: Path) -> None:
     images.append(("HOOKRUN_FINISH", fit_canvas(finish, 84, 20, margin=0)))
 
     chunks = [
-        "/* Generated compact LVGL 8 TRUE_COLOR_ALPHA images. */",
-        "#define HOOKRUN_HDR_TCA(w, h) (5u | ((u32)(w) << 10) | ((u32)(h) << 21))",
+        "/* Generated compact LVGL 8 INDEXED_4BIT images. */",
+        "#define HOOKRUN_HDR_I4(w, h) (9u | ((u32)(w) << 10) | ((u32)(h) << 21))",
         "",
     ]
     total = 0
     for name, image in images:
-        payload = encode_true_color_alpha(image)
+        payload = encode_indexed4(image)
         chunks.append(format_array(name, payload))
         chunks.append(
             f"static const Icon {name}_IMAGE = {{ "
-            f"HOOKRUN_HDR_TCA({image.width}, {image.height}), "
+            f"HOOKRUN_HDR_I4({image.width}, {image.height}), "
             f"sizeof({name}_DATA), {name}_DATA, 0 }};\n"
         )
         total += len(payload)
-        print(f"{name}: {image.width}x{image.height}, {len(payload)} bytes (RGB565 + alpha)")
+        print(f"{name}: {image.width}x{image.height}, {len(payload)} bytes (4-bit indexed)")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(chunks), encoding="ascii")
     print(f"Wrote {output}: {total} image bytes")
