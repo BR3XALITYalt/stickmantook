@@ -171,7 +171,7 @@ def run():
 
     # Sub-stepping a fast swing keeps each integration slice at 10 ms or less.
     radius = 36
-    theta, omega = (-0.4 * 65536) & 65535, 500000
+    theta, omega = int(-0.4 * 65536) & 65535, 500000
     for _ in range(120):
         theta, omega, x_q8, y_q8 = swing_substeps(radius, theta, omega, 50)
         dist = ((x_q8 / 256) ** 2 + (y_q8 / 256) ** 2) ** 0.5
