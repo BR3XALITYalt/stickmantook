@@ -9,6 +9,7 @@ typedef short i16;
 #define MAX_HOOK_SPRITES 25
 #define MAX_PLATFORM_SPRITES 40
 #define ROPE_MAX_LENGTH 1536
+#define ROPE_THICKNESS 4
 #define SAVE_PATH "/user/hookrun.sav"
 #define SAVE_MAGIC 0x50564c32u
 #define GRAVITY SCREEN_H
@@ -61,6 +62,7 @@ typedef struct {
     lv_obj_t *hooks_active[MAX_HOOK_SPRITES];
     lv_obj_t *rope_sprite;
     Icon rope_image;
+    u8 rope_data[64 + ((ROPE_MAX_LENGTH + 1) / 2) * ROPE_THICKNESS];
     i32 hook_draw_indices[MAX_HOOK_SPRITES];
     i32 rope_draw_length, rope_draw_angle, nearest_hook;
     u16 near_zoom;
@@ -641,9 +643,22 @@ static void render_world(HookRun *s, i32 dt) {
         if (length < 1) length = 1;
         if (length > ROPE_MAX_LENGTH) length = ROPE_MAX_LENGTH;
         if (length != s->rope_draw_length) {
-            s->rope_image.hdr = HOOKRUN_HDR_I4(length, 1);
-            s->rope_image.data_size = 64u + (u32)((length + 1) / 2);
-            s->rope_image.data = HOOKRUN_ROPE_DATA;
+            i32 stride = (length + 1) / 2;
+            i32 row;
+            u8 *pixels = s->rope_data + 64;
+            /* Indexed-4 palette entry 1 is opaque white; entry 0 stays transparent. */
+            fill8(s->rope_data, 0, sizeof(s->rope_data));
+            s->rope_data[4] = 255;
+            s->rope_data[5] = 255;
+            s->rope_data[6] = 255;
+            s->rope_data[7] = 255;
+            for (row = 0; row < ROPE_THICKNESS; row++) {
+                fill8(pixels + row * stride, 0x11, (u32)stride);
+                if (length & 1) pixels[row * stride + stride - 1] = 0x10;
+            }
+            s->rope_image.hdr = HOOKRUN_HDR_I4(length, ROPE_THICKNESS);
+            s->rope_image.data_size = 64u + (u32)(stride * ROPE_THICKNESS);
+            s->rope_image.data = s->rope_data;
             s->rope_image.pad = 0;
             lv_img_set_src(s->rope_sprite, &s->rope_image);
             s->rope_draw_length = length;
@@ -652,7 +667,7 @@ static void render_world(HookRun *s, i32 dt) {
             HOOKRUN_IMG_SET_ANGLE(s->rope_sprite, angle);
             s->rope_draw_angle = angle;
         }
-        show_image(s->rope_sprite, hx, h->y);
+        show_image(s->rope_sprite, hx, h->y - ROPE_THICKNESS / 2);
     } else hide_box(s->rope_sprite);
 
     show_image(s->player_sprite, screen_x - 15, player_y - 20);
@@ -751,7 +766,7 @@ static void *hook_create(lv_obj_t *root) {
 
     s->rope_sprite = lv_img_create(s->game_root);
     lv_img_set_src(s->rope_sprite, &HOOKRUN_ROPE_IMAGE);
-    HOOKRUN_IMG_SET_PIVOT(s->rope_sprite, 0, 0);
+    HOOKRUN_IMG_SET_PIVOT(s->rope_sprite, 0, ROPE_THICKNESS / 2);
     lv_obj_clear_flag(s->rope_sprite, FL_CLICKABLE);
     hide_box(s->rope_sprite);
     s->rope_draw_length = -1;
