@@ -45,7 +45,8 @@ typedef struct {
 typedef struct { u32 magic; u8 unlocked; u8 reserved[3]; } ProgressFile;
 
 typedef struct {
-    lv_obj_t *field;
+    lv_obj_t *field, *game_root, *menu_root;
+    lv_obj_t *menu_background, *menu_hook, *menu_stickman, *play_button;
     lv_obj_t *platforms[MAX_PLATFORMS];
     lv_obj_t *hooks[MAX_HOOKS];
     lv_obj_t *rope[ROPE_SEGMENTS];
@@ -60,7 +61,7 @@ typedef struct {
     i32 theta_q8, omega_q8, rope_radius_q8, hook_pull_ms;
     i32 camera_x, last_tick, level, hook_index;
     u32 failed_at;
-    u8 held, phase, unlocked, shown_phase, player_pose, ignore_next_collision;
+    u8 held, phase, unlocked, shown_phase, player_pose, ignore_next_collision, in_menu;
 } HookRun;
 
 /* Six deliberately small, hand-authored courses. Coordinates are watch pixels. */
@@ -539,6 +540,7 @@ static void hook_tick(lv_timer_t *timer) {
     if (dt < 1) dt = TIMER_PERIOD;
     if (dt > 50) dt = 50;
     s->last_tick = (i32)now;
+    if (s->in_menu) return;
     simulate(s, dt);
     if (s->phase == PHASE_FAILED && (u32)(now - s->failed_at) >= FAIL_RESTART_MS)
         reset_level(s);
@@ -546,6 +548,15 @@ static void hook_tick(lv_timer_t *timer) {
     render_status(s);
 }
 
+static void play_click(lv_event_t *e) {
+    HookRun *s = (HookRun *)lv_event_get_user_data(e);
+    if (lv_event_get_code(e) != EV_CLICKED || !s->in_menu) return;
+    s->in_menu = 0;
+    lv_obj_add_flag(s->menu_root, FL_HIDDEN);
+    lv_obj_clear_flag(s->game_root, FL_HIDDEN);
+    reset_level(s);
+    s->last_tick = (i32)lv_tick_get();
+}
 static void *hook_create(lv_obj_t *root) {
     HookRun *s = (HookRun *)app_malloc(sizeof(HookRun));
     ProgressFile saved;
@@ -555,6 +566,12 @@ static void *hook_create(lv_obj_t *root) {
     u16 zoom = zoom_h > zoom_w ? zoom_h : zoom_w;
     if (!s) return 0;
     fill8(s, 0, sizeof(HookRun));
+    s->game_root = lv_obj_create(root);
+    lv_obj_set_size(s->game_root, SCREEN_W, SCREEN_H);
+    lv_obj_set_pos(s->game_root, 0, 0);
+    set_bg_opa(s->game_root, 0);
+    set_border_width(s->game_root, 0);
+    lv_obj_clear_flag(s->game_root, FL_CLICKABLE);
     s->level = 0;
     s->hook_index = -1;
     s->unlocked = 1;
@@ -617,6 +634,26 @@ static void *hook_create(lv_obj_t *root) {
     s->status_label = mk_text(root, 0, 33, SCREEN_W, FT_SMALL, C_MUTED, ALIGN_CENTER, "");
     s->restart_button = mk_pill(root, 6, 344, 118, "Restart", 0, restart_click, s);
     s->next_button = mk_pill(root, 132, 344, 118, "Next", &s->next_label, next_click, s);
+    s->menu_root = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x101827);
+    s->menu_background = lv_img_create(s->menu_root);
+    lv_img_set_src(s->menu_background, &HOOKRUN_BACKGROUND_IMAGE);
+    HOOKRUN_IMG_SET_PIVOT(s->menu_background, 0, 0);
+    HOOKRUN_IMG_SET_ZOOM(s->menu_background, zoom);
+    lv_obj_set_pos(s->menu_background, (SCREEN_W - (64 * zoom / 256)) / 2, 0);
+    lv_obj_clear_flag(s->menu_background, FL_CLICKABLE);
+    mk_text(s->menu_root, 0, 48, SCREEN_W, FT_LARGE, C_WHITE, ALIGN_CENTER, "PROJECT VELCRO");
+    s->play_button = mk_pill(s->menu_root, (SCREEN_W - 176) / 2, SCREEN_H / 2 + 28,
+                             176, "PLAY", 0, play_click, s);
+    s->menu_hook = lv_img_create(s->menu_root);
+    lv_img_set_src(s->menu_hook, &HOOKRUN_HOOK_ACTIVE_IMAGE);
+    lv_obj_clear_flag(s->menu_hook, FL_CLICKABLE);
+    lv_obj_set_pos(s->menu_hook, SCREEN_W / 2 - 14, SCREEN_H / 2 - 40);
+    s->menu_stickman = lv_img_create(s->menu_root);
+    lv_img_set_src(s->menu_stickman, &HOOKRUN_PLAYER_HOOKED0_IMAGE);
+    lv_obj_clear_flag(s->menu_stickman, FL_CLICKABLE);
+    lv_obj_set_pos(s->menu_stickman, SCREEN_W / 2 - 15, SCREEN_H / 2 - 4);
+    s->in_menu = 1;
+    lv_obj_add_flag(s->game_root, FL_HIDDEN);
     s->timer = lv_timer_create(hook_tick, TIMER_PERIOD, s);
     s->last_tick = (i32)lv_tick_get();
     reset_level(s);
