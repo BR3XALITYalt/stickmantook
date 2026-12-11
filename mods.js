@@ -243,16 +243,26 @@
       applyFreecamTransform();
     }
 
+    let previousWholeMapSetting = false;
+
     function setFreecamEnabled(enabled) {
       freecam.enabled = Boolean(enabled);
       settings.freecamEnabled = freecam.enabled;
       document.body.classList.toggle("stickman-freecam", freecam.enabled);
 
+      const wholeMapCheckbox = document.getElementById("stickman-show-whole-map-checkbox");
       if (freecam.enabled) {
+        previousWholeMapSetting = Boolean(settings.showWholeMap);
+        settings.showWholeMap = true;
+        if (wholeMapCheckbox) wholeMapCheckbox.checked = true;
+        // Fit every rendered level object into the game camera before applying the 3D orbit.
+        freecam.zoom = 0.92;
         if (freecamHelp) freecamHelp.hidden = false;
         applyFreecamTransform();
         if (!freecam.frame) freecam.frame = requestAnimationFrame(freecamLoop);
       } else {
+        settings.showWholeMap = previousWholeMapSetting;
+        if (wholeMapCheckbox) wholeMapCheckbox.checked = settings.showWholeMap;
         freecam.dragging = false;
         freecam.keys.clear();
         const canvas = getGameCanvas();
@@ -461,6 +471,8 @@
     addOption("3D freecam (orbit the game viewport)", "freecamEnabled", setFreecamEnabled);
     addOption("Camera explicitly tracks the stickman", "trackStickmanCamera");
     addOption("Show the entire map (fixed wide view)", "showWholeMap");
+    const wholeMapInput = panel.querySelectorAll('input[type="checkbox"]')[panel.querySelectorAll('input[type="checkbox"]').length - 1];
+    if (wholeMapInput) wholeMapInput.id = "stickman-show-whole-map-checkbox";
 
     function addRange(labelText, settingName, min, max, step, format) {
       const group = document.createElement("div");
