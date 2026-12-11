@@ -8,6 +8,7 @@ typedef short i16;
 
 #define LEVEL_COUNT 6
 #define MAX_HOOKS 5
+#define HOOK_RANGE 110
 #define MAX_PLATFORMS 3
 #define MAX_HAZARDS 2
 #define ROPE_SEGMENTS 48
@@ -634,7 +635,7 @@ static void *hook_create(lv_obj_t *root) {
     s->status_label = mk_text(root, 0, 33, SCREEN_W, FT_SMALL, C_MUTED, ALIGN_CENTER, "");
     s->restart_button = mk_pill(root, 6, 344, 118, "Restart", 0, restart_click, s);
     s->next_button = mk_pill(root, 132, 344, 118, "Next", &s->next_label, next_click, s);
-    s->menu_root = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x101827);
+    s->menu_root = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x1085);
     s->menu_background = lv_img_create(s->menu_root);
     lv_img_set_src(s->menu_background, &HOOKRUN_BACKGROUND_IMAGE);
     HOOKRUN_IMG_SET_PIVOT(s->menu_background, 0, 0);
@@ -667,4 +668,4 @@ static void hook_destroy(void *state) {
     s->timer = 0;
     app_free(s);
 }
-APP_EXPORT(hookrun, "Hook Run", 0, hook_create, hook_back, hook_destroy)
+APP_EXPORT(hookrun, "Project Velcro", 0, hook_create, hook_back, hook_destroy)
