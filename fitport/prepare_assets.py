@@ -203,6 +203,10 @@ def main(output: Path) -> None:
     score_font = ROOT / "fonts" / "JUNEGULL.ttf"
     if not score_font.is_file():
         raise FileNotFoundError(f"Missing original score font: {score_font}")
+    # Use the original active-hook artwork as the 64x64 launcher icon.
+    icon = ImageOps.fit(_load_bundle_image(bundle, 59), (64, 64), method=Image.Resampling.LANCZOS)
+    icon.save(ROOT / "fitport" / "project_velcro_icon.png")
+
     for character in "0123456789%":
         key = "PERCENT" if character == "%" else character
         images.append((f"HOOKRUN_SCORE_{key}", _score_glyph(character, score_font)))
