@@ -10,7 +10,6 @@ typedef short i16;
 #define MAX_HOOKS 5
 #define MAX_PLATFORMS 3
 #define MAX_HAZARDS 2
-#define ROPE_DOTS 7
 #define SAVE_PATH "/user/hookrun.sav"
 #define SAVE_MAGIC 0x48524e31u
 #define GRAVITY SCREEN_H
@@ -46,10 +45,12 @@ typedef struct { u32 magic; u8 unlocked; u8 reserved[3]; } ProgressFile;
 typedef struct {
     lv_obj_t *field;
     lv_obj_t *platforms[MAX_PLATFORMS];
-    lv_obj_t *hazards[MAX_HAZARDS];
     lv_obj_t *hooks[MAX_HOOKS];
-    lv_obj_t *rope[ROPE_DOTS];
+    lv_obj_t *rope;
+    lv_point_t rope_points[2];
+    lv_obj_t *background_sprite, *finish_line_sprite;
     lv_obj_t *player_sprite, *goal_sprite;
+    lv_obj_t *score_images[4];
     lv_obj_t *level_label, *status_label;
     lv_obj_t *restart_button, *next_button, *next_label;
     lv_timer_t *timer;
@@ -193,6 +194,39 @@ static void render_status(HookRun *s) {
     }
 }
 
+static const Icon *score_glyph(u32 digit) {
+    switch (digit) {
+        case 0: return &HOOKRUN_SCORE_0_IMAGE;
+        case 1: return &HOOKRUN_SCORE_1_IMAGE;
+        case 2: return &HOOKRUN_SCORE_2_IMAGE;
+        case 3: return &HOOKRUN_SCORE_3_IMAGE;
+        case 4: return &HOOKRUN_SCORE_4_IMAGE;
+        case 5: return &HOOKRUN_SCORE_5_IMAGE;
+        case 6: return &HOOKRUN_SCORE_6_IMAGE;
+        case 7: return &HOOKRUN_SCORE_7_IMAGE;
+        case 8: return &HOOKRUN_SCORE_8_IMAGE;
+        case 9: return &HOOKRUN_SCORE_9_IMAGE;
+        default: return &HOOKRUN_SCORE_PERCENT_IMAGE;
+    }
+}
+static void render_score(HookRun *s) {
+    const LevelSpec *level = &LEVELS[s->level];
+    i32 range = level->goal_x - level->start_x;
+    i32 progress = range > 0 ? ((s->x >> 8) - level->start_x) * 100 / range : 0;
+    u32 digits[4];
+    i32 i;
+    if (progress < 0) progress = 0;
+    if (progress > 100) progress = 100;
+    digits[0] = (u32)(progress / 100);
+    digits[1] = (u32)((progress / 10) % 10);
+    digits[2] = (u32)(progress % 10);
+    digits[3] = 10;
+    for (i = 0; i < 4; i++) {
+        lv_img_set_src(s->score_images[i], score_glyph(digits[i]));
+        show_image(s->score_images[i], SCREEN_W - 54 + i * 12, 7);
+    }
+}
+
 static void save_progress(HookRun *s) {
     ProgressFile f;
     f.magic = SAVE_MAGIC;
@@ -208,7 +242,6 @@ static void reset_level(HookRun *s) {
     s->theta_q8 = 0; s->omega_q8 = 0; s->rope_radius_q8 = 0; s->hook_pull_ms = 0;
     s->camera_x = 0; s->hook_index = -1;
     s->held = 0; s->phase = PHASE_PLAY;
-    s->speed_mul_q8 = 256;
     set_player_pose(s, POSE_SPAWN);
     render_level_label(s);
     render_status(s);
@@ -320,7 +353,7 @@ static void check_platforms(HookRun *s, i32 old_x, i32 old_y) {
     }
 }
 
-static int hit_hazardstatic int hit_hazard(HookRun *s) {
+static int hit_hazard(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 px = s->x >> 8, py = s->y >> 8, i;
     for (i = 0; i < level->hazard_count; i++) {
@@ -392,7 +425,6 @@ static void simulate(HookRun *s, i32 dt) {
 static void render_world(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 player_x = s->x >> 8, player_y = s->y >> 8;
-    /* A negative initial camera centres the starting player without clipping the course. */
     i32 camera = player_x - CAMERA_ANCHOR;
     i32 max_camera = level->goal_x - 165;
     i32 screen_x, i;
@@ -407,35 +439,35 @@ static void render_world(HookRun *s) {
             show_image(s->platforms[i], p->x - camera + (p->w - 80) / 2, p->y - 20);
         } else hide_box(s->platforms[i]);
     }
-    for (i = 0; i < MAX_HAZARDS; i++) {
-        if (i < level->hazard_count) {
-            const RectSpec *h = &level->hazards[i];
-            show_box(s->hazards[i], h->x - camera, h->y, h->w, h->h);
-        } else hide_box(s->hazards[i]);
-    }
+
     for (i = 0; i < MAX_HOOKS; i++) {
         if (i < level->hook_count) {
             const HookPoint *h = &level->hooks[i];
-            /* Hook points float freely; only the player-to-hook rope is drawn. */
-            show_box(s->hooks[i], h->x - camera - 5, h->y - 5, 10, 10);
+            i32 dx = player_x - h->x, dy = player_y - h->y;
+            i32 distance = (i32)isqrt_u32((u32)(dx * dx + dy * dy));
+            const Icon *image = &HOOKRUN_HOOK_IMAGE;
+            if (s->hook_index == i) image = &HOOKRUN_HOOK_ACTIVE_IMAGE;
+            else if (distance <= HOOK_RANGE) image = &HOOKRUN_HOOK_NEAR_IMAGE;
+            lv_img_set_src(s->hooks[i], image);
+            show_image(s->hooks[i], h->x - camera - 14, h->y - 14);
         } else hide_box(s->hooks[i]);
     }
+
+    show_image(s->finish_line_sprite, level->goal_x - camera - 2, 0);
     show_image(s->goal_sprite, level->goal_x - camera - 42, level->goal_y - 20);
 
     if (s->hook_index >= 0) {
         const HookPoint *h = &level->hooks[s->hook_index];
-        i32 hx = h->x * 256, hy = h->y * 256;
-        for (i = 0; i < ROPE_DOTS; i++) {
-            i32 part = i + 1;
-            i32 wx = hx + (s->x - hx) * part / (ROPE_DOTS + 1);
-            i32 wy = hy + (s->y - hy) * part / (ROPE_DOTS + 1);
-            show_box(s->rope[i], (wx >> 8) - camera - 1, (wy >> 8) - 1, 3, 3);
-        }
-    } else {
-        for (i = 0; i < ROPE_DOTS; i++) hide_box(s->rope[i]);
-    }
+        s->rope_points[0].x = h->x - camera;
+        s->rope_points[0].y = h->y;
+        s->rope_points[1].x = screen_x;
+        s->rope_points[1].y = player_y;
+        lv_line_set_points(s->rope, s->rope_points, 2);
+        lv_obj_clear_flag(s->rope, FL_HIDDEN);
+    } else hide_box(s->rope);
 
     show_image(s->player_sprite, screen_x - 15, player_y - 20);
+    render_score(s);
 }
 
 static void restart_click(lv_event_t *e) {
@@ -480,6 +512,7 @@ static void *hook_create(lv_obj_t *root) {
     HookRun *s = (HookRun *)app_malloc(sizeof(HookRun));
     ProgressFile saved;
     i32 i;
+    u16 zoom = (u16)((SCREEN_H * 256) / 96);
     if (!s) return 0;
     fill8(s, 0, sizeof(HookRun));
     s->level = 0;
@@ -490,8 +523,16 @@ static void *hook_create(lv_obj_t *root) {
         saved.magic == SAVE_MAGIC && saved.unlocked >= 1 && saved.unlocked <= LEVEL_COUNT)
         s->unlocked = saved.unlocked;
 
-    /* The field receives press/release; decorative objects do not intercept touch. */
-    s->field = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x0841);
+    s->background_sprite = lv_img_create(root);
+    lv_img_set_src(s->background_sprite, &HOOKRUN_BACKGROUND_IMAGE);
+    lv_img_set_pivot(s->background_sprite, 0, 0);
+    lv_img_set_zoom(s->background_sprite, zoom);
+    lv_obj_clear_flag(s->background_sprite, FL_CLICKABLE);
+    lv_obj_set_pos(s->background_sprite, 0, 0);
+
+    s->field = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x0000);
+    lv_obj_set_style_bg_opa(s->field, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s->field, 0, LV_PART_MAIN);
     lv_obj_add_flag(s->field, FL_CLICKABLE);
     lv_obj_add_event_cb(s->field, field_touch, 0, s);
 
@@ -501,20 +542,41 @@ static void *hook_create(lv_obj_t *root) {
         lv_obj_clear_flag(s->platforms[i], FL_CLICKABLE);
         hide_box(s->platforms[i]);
     }
-    for (i = 0; i < MAX_HAZARDS; i++)
-        s->hazards[i] = make_decor(root, 0, 0, 1, 1, 2, 0xf800);
-    for (i = 0; i < MAX_HOOKS; i++)
-        s->hooks[i] = make_decor(root, 0, 0, 10, 10, 100, 0xff2a);
-    for (i = 0; i < ROPE_DOTS; i++)
-        s->rope[i] = make_decor(root, 0, 0, 3, 3, 100, C_WHITE);
+
+    s->rope = lv_line_create(root);
+    lv_line_set_points(s->rope, s->rope_points, 2);
+    lv_obj_set_style_line_color(s->rope, lv_color_hex(0xffffff), LV_PART_MAIN);
+    lv_obj_set_style_line_width(s->rope, 2, LV_PART_MAIN);
+    lv_obj_clear_flag(s->rope, FL_CLICKABLE);
+    hide_box(s->rope);
+
+    for (i = 0; i < MAX_HOOKS; i++) {
+        s->hooks[i] = lv_img_create(root);
+        lv_img_set_src(s->hooks[i], &HOOKRUN_HOOK_IMAGE);
+        lv_obj_clear_flag(s->hooks[i], FL_CLICKABLE);
+        hide_box(s->hooks[i]);
+    }
+
+    s->finish_line_sprite = lv_img_create(root);
+    lv_img_set_src(s->finish_line_sprite, &HOOKRUN_FINISH_LINE_IMAGE);
+    lv_img_set_pivot(s->finish_line_sprite, 0, 0);
+    lv_img_set_zoom(s->finish_line_sprite, zoom);
+    lv_obj_clear_flag(s->finish_line_sprite, FL_CLICKABLE);
 
     s->goal_sprite = lv_img_create(root);
     lv_img_set_src(s->goal_sprite, &HOOKRUN_FINISH_IMAGE);
     lv_obj_clear_flag(s->goal_sprite, FL_CLICKABLE);
+
     s->player_sprite = lv_img_create(root);
     lv_img_set_src(s->player_sprite, &HOOKRUN_PLAYER_SPAWN_IMAGE);
     lv_obj_clear_flag(s->player_sprite, FL_CLICKABLE);
     s->player_pose = 255;
+
+    for (i = 0; i < 4; i++) {
+        s->score_images[i] = lv_img_create(root);
+        lv_obj_clear_flag(s->score_images[i], FL_CLICKABLE);
+    }
+
     s->level_label = mk_text(root, 0, 7, SCREEN_W, FT_SMALL, C_WHITE, ALIGN_CENTER, "");
     s->status_label = mk_text(root, 0, 33, SCREEN_W, FT_SMALL, C_MUTED, ALIGN_CENTER, "");
     s->restart_button = mk_pill(root, 6, 344, 118, "Restart", 0, restart_click, s);
