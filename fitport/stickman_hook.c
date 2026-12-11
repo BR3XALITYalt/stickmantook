@@ -166,10 +166,6 @@ static i32 vector_angle_deci(i32 dx, i32 dy) {
     }
     return best * 3600 / 256;
 }
-static i32 positive_angle_deci(i32 angle) {
-    angle %= 3600;
-    return angle < 0 ? angle + 3600 : angle;
-}
 static u32 random_next(HookRun *s) {
     u32 x = s->rng_state;
     if (!x) x = 0x6d2b79f5u;
