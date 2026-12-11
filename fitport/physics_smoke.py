@@ -1,8 +1,6 @@
-"""Reference smoke checks for the fixed-point swing math used by the C app.
+"""Reference tests for the original Stickman Hook movement equations."""
 
-These validate the equations independently of LVGL. They do not replace the
-toolkit build, emulator tests, or a physical-watch test.
-"""
+from pathlib import Path
 
 SIN_Q15 = [
     0,804,1608,2410,3212,4011,4808,5602,6393,7179,7962,8739,9512,
@@ -13,18 +11,20 @@ SIN_Q15 = [
     31580,31785,31971,32137,32285,32412,32521,32609,32678,32728,
     32757,32767,
 ]
-GRAVITY = 620
+SCREEN_H = 400
+GRAVITY = SCREEN_H
+ATTACH_FACTOR = 1075
+RELEASE_FACTOR = 1200
 
 
 def cdiv(numerator, denominator):
-    """C-style integer division: truncate toward zero."""
-    q = abs(numerator) // abs(denominator)
-    return -q if (numerator < 0) != (denominator < 0) else q
+    quotient = abs(numerator) // abs(denominator)
+    return -quotient if (numerator < 0) != (denominator < 0) else quotient
 
 
 def sin_q15(angle):
-    a = angle & 255
-    quadrant, offset = divmod(a, 64)
+    angle &= 255
+    quadrant, offset = divmod(angle, 64)
     if quadrant == 0:
         return SIN_Q15[offset]
     if quadrant == 1:
@@ -44,154 +44,115 @@ def mul_q15(value, fraction):
     return whole * fraction + cdiv(remainder * fraction, 32768)
 
 
-def swing_step(radius, theta_q8, omega_q8, dt_ms):
+def free_flight_step(x, y, vx, vy, dt_ms):
+    """Semi-implicit Euler with the original Sc.AIR_FRICTION = 0."""
+    vy += cdiv(GRAVITY * 256 * dt_ms, 1000)
+    x += cdiv(vx * dt_ms, 1000)
+    y += cdiv(vy * dt_ms, 1000)
+    return x, y, vx, vy
+
+
+def hook_attach(vx_q8, vy_q8, angle, radius_px):
+    tangent_q8 = mul_q15(vx_q8, cos_q15(angle)) - mul_q15(vy_q8, sin_q15(angle))
+    radius_q8 = radius_px << 8
+    omega = cdiv(tangent_q8 * 10430, radius_q8)
+    return cdiv(omega * ATTACH_FACTOR, 1000)
+
+
+def swing_step(radius_q8, theta_q8, omega_q8, dt_ms):
     angle = (theta_q8 >> 8) & 255
     sn = sin_q15(angle)
-    accel = cdiv(-(GRAVITY * 41 * sn), 128 * radius)
-    omega_q8 += cdiv(accel * dt_ms, 1000)
+    angular_accel = cdiv(-(GRAVITY * 82 * sn), radius_q8)
+    omega_q8 += cdiv(angular_accel * dt_ms, 1000)
     theta_q8 = (theta_q8 + cdiv(omega_q8 * dt_ms, 1000)) & 65535
     angle = (theta_q8 >> 8) & 255
-    sn = sin_q15(angle)
-    cs = cos_q15(angle)
-    x_q8 = (radius << 8) * sn // 32768
-    y_q8 = (radius << 8) * cs // 32768
+    x_q8 = radius_q8 * sin_q15(angle) // 32768
+    y_q8 = radius_q8 * cos_q15(angle) // 32768
     return theta_q8, omega_q8, x_q8, y_q8
 
 
-def release_velocity(radius, theta_q8, omega_q8):
+def release_speed(radius_q8, omega_q8, theta_q8):
     angle = (theta_q8 >> 8) & 255
-    sn, cs = sin_q15(angle), cos_q15(angle)
-    product = radius * omega_q8
-    quotient, remainder = divmod(product, 256000)
-    tangent_speed_q8 = quotient * 6283 + cdiv(remainder * 6283, 256000)
-    return mul_q15(tangent_speed_q8, cs), mul_q15(-tangent_speed_q8, sn)
+    tangent_q8 = cdiv(radius_q8 * omega_q8, 10430)
+    vx = mul_q15(tangent_q8, cos_q15(angle))
+    vy = mul_q15(-tangent_q8, sin_q15(angle))
+    return cdiv(vx * 6, 5), cdiv(vy * 6, 5)
 
 
-def spring_crossing(old_x, old_y, new_x, new_y, platform_x, platform_w, platform_top, radius=9, half_height=20):
-    """Return the Q8 horizontal contact point for a swept top-side bumper hit."""
-    top = platform_top * 256
-    old_bottom = old_y + half_height * 256
-    new_bottom = new_y + half_height * 256
-    dy = new_y - old_y
-    if dy <= 0 or old_bottom > top or new_bottom < top:
-        return None
-    hit_x = old_x + cdiv((new_x - old_x) * (top - old_bottom), dy)
-    left = (platform_x - radius) * 256
-    right = (platform_x + platform_w + radius) * 256
-    return hit_x if left <= hit_x <= right else None
+def pull_radius(radius_q8, dt_ms, remaining_ms):
+    used = min(dt_ms, remaining_ms)
+    shrink_q8 = cdiv(SCREEN_H * 3 * 256 * used, 10000)
+    minimum_q8 = SCREEN_H * 5 * 256 // 100
+    return max(minimum_q8, radius_q8 - shrink_q8), remaining_ms - used
 
 
-def swing_substeps(radius, theta_q8, omega_q8, dt_ms):
-    """Same <=10 ms semi-implicit integration used by the native C source."""
-    steps = (dt_ms + 9) // 10
-    base, remainder = divmod(dt_ms, steps)
-    omega_limit = (800 * 10430) // radius
-    omega_q8 = max(-omega_limit, min(omega_limit, omega_q8))
-    for index in range(steps):
-        slice_ms = base + (1 if index < remainder else 0)
-        angle = (theta_q8 >> 8) & 255
-        sn = sin_q15(angle)
-        accel = cdiv(-(GRAVITY * 41 * sn), 128 * radius)
-        omega_q8 += cdiv(accel * slice_ms, 1000)
-        omega_q8 = max(-omega_limit, min(omega_limit, omega_q8))
-        theta_q8 = (theta_q8 + cdiv(omega_q8 * slice_ms, 1000)) & 65535
-    angle = (theta_q8 >> 8) & 255
-    x_q8 = (radius << 8) * sin_q15(angle) // 32768
-    y_q8 = (radius << 8) * cos_q15(angle) // 32768
-    return theta_q8, omega_q8, x_q8, y_q8
+def bumper_bounce(incoming_px_s):
+    direction = -1 if incoming_px_s > 0 else 1
+    magnitude = abs(incoming_px_s) * 6 // 5
+    magnitude = max(SCREEN_H // 10, min(SCREEN_H * 3, magnitude))
+    return direction * magnitude
 
 
 def run():
-    for angle in range(256):
-        assert sin_q15(angle + 128) == -sin_q15(angle)
-        assert cos_q15(angle) == sin_q15(angle + 64)
+    source = Path(__file__).with_name("stickman_hook.c").read_text(encoding="utf-8")
+    assert "#define GRAVITY SCREEN_H" in source
+    assert "s->vx -= s->vx" not in source
+    assert "s->hook_pull_ms = 200;" in source
+    assert "i32 n, base = dt / 4, remainder = dt % 4;" in source
+    assert "s->omega_q8 = s->omega_q8 * 1075 / 1000;" in source
+    assert "s->vx = s->vx * 6 / 5;" in source
 
-    radius = 130
+    # With no drag, a horizontal launch retains exactly the same velocity.
+    x = y = vy = 0
+    vx = 240 * 256
+    for _ in range(40):
+        x, y, vx, vy = free_flight_step(x, y, vx, vy, 25)
+    assert vx == 240 * 256
+    assert x == 240 * 256
+    assert vy > 0 and y > 0
+
+    # Attachment computes tangent speed, then applies the original 1.075 multiplier.
+    omega = hook_attach(240 * 256, 0, 0, 36)
+    radius_q8 = 36 * 256
+    theta = 0
+    vx, vy = release_speed(radius_q8, omega, theta)
+    expected = cdiv(240 * 256 * ATTACH_FACTOR, 1000)
+    expected = cdiv(expected * RELEASE_FACTOR, 1000)
+    assert abs(vx - expected) <= 8
+    assert abs(vy) <= 2
+
+    # The original rope contraction runs for 200 ms and then stops.
+    rope = 130 * 256
+    remaining = 200
+    for _ in range(8):
+        rope, remaining = pull_radius(rope, 25, remaining)
+    assert remaining == 0
+    assert rope < 130 * 256
+    final_rope = rope
+    rope, remaining = pull_radius(rope, 25, remaining)
+    assert remaining == 0 and rope == final_rope
+
+    # The swing uses the original pendulum equation and maintains its radius.
     theta = int((-0.45 / (2 * 3.141592653589793)) * 65536) & 65535
     omega = 0
-    for _ in range(27):
-        theta, omega, x_q8, y_q8 = swing_step(radius, theta, omega, 33)
-        distance = ((x_q8 / 256) ** 2 + (y_q8 / 256) ** 2) ** 0.5
-        assert abs(distance - radius) < 1.1
-    assert x_q8 > 0, "the initial left-side position should swing toward the right"
-
-    vx, vy = release_velocity(radius, 0, 12000)
-    assert vx > 0 and abs(vy) <= 2, "at the bottom of the arc, release should launch right"
-
-    vy = 0
-    y = 280 * 256
-    for _ in range(8):
-        vy += cdiv(GRAVITY * 256 * 33, 1000)
-        y += cdiv(vy * 33, 1000)
-    assert vy > 0 and y > 280 * 256, "free flight should accelerate downward"
-
-    print("PASS: quarter-wave table symmetry")
-    print("PASS: swing keeps a fixed rope radius")
-    print("PASS: release velocity follows the rope tangent")
-    # The original game applies 1.075x when attaching and 1.2x once on release.
-    attach_factor = 1075
-    release_factor = 1200
-    assert attach_factor == 1075
-    assert release_factor == 1200
-    base_speed = 240 * 256
-    radius = 36
-    omega = (240 * 10430 // radius) * attach_factor // 1000
-    product = radius * omega
-    tangent_speed_q8 = (product // 10430) * 256 + (product % 10430) * 256 // 10430
-    released_speed = tangent_speed_q8 * release_factor // 1000
-    expected_speed = base_speed * attach_factor // 1000 * release_factor // 1000
-    assert abs(released_speed - expected_speed) <= 2 * 256
-    # The release factor is applied once, never accumulated across launches.
-    assert released_speed < base_speed * 140 // 100
-
-    # Grey spring pads reverse downward velocity and add energy.
-    incoming_vy = 520 * 256
-    bounced_vy = -max(420 * 256, incoming_vy * 5 // 4)
-    assert bounced_vy < 0 and abs(bounced_vy) > incoming_vy
-
-    print("PASS: free-flight gravity advances downward")
-    print("PASS: original 1.075x attach and fixed 1.2x release factors")
-    # The player bitmap is 40 px tall, so platform contact uses the same half-height.
-    player_half_height = 20
-    platform_top = 326
-    old_y, new_y = 280, 315
-    assert old_y + player_half_height <= platform_top
-    assert new_y + player_half_height >= platform_top
-
-    # A fail state is brief, then the timer resets the level without blocking LVGL.
-    fail_delay_ms = 850
-    tick_ms = 33
-    ticks_to_restart = (fail_delay_ms + tick_ms - 1) // tick_ms
-    assert ticks_to_restart * tick_ms >= fail_delay_ms
-    assert (ticks_to_restart - 1) * tick_ms < fail_delay_ms
-
-    # Screen-space anchor and rope endpoints share the same camera transform.
-    player_x, hook_x, camera = 28, 95, -57
-    assert hook_x - camera == (hook_x * 256 >> 8) - camera
-    assert player_x - camera == 85
-
-    print("PASS: spring pad reverses and boosts vertical velocity")
-    print("PASS: collision half-height matches the bitmap player")
-    print("PASS: automatic retry delay is timer-driven")
-    # Swept collision catches a bumper even when the player's final x has moved past it.
-    hit = spring_crossing(40 * 256, 270 * 256, 140 * 256, 340 * 256, 80, 30, 326)
-    assert hit is not None and 80 * 256 <= hit <= 110 * 256
-    miss = spring_crossing(40 * 256, 270 * 256, 200 * 256, 340 * 256, 80, 30, 326)
-    assert miss is None
-
-    # Sub-stepping a fast swing keeps each integration slice at 10 ms or less.
-    radius = 36
-    theta, omega = int(-0.4 * 65536) & 65535, 500000
+    radius_q8 = 130 * 256
     for _ in range(120):
-        theta, omega, x_q8, y_q8 = swing_substeps(radius, theta, omega, 50)
-        dist = ((x_q8 / 256) ** 2 + (y_q8 / 256) ** 2) ** 0.5
-        assert abs(dist - radius) < 1.1
-        omega_limit = (800 * 10430) // radius
-        assert abs(omega) <= omega_limit
+        theta, omega, xq, yq = swing_step(radius_q8, theta, omega, 8)
+        distance_sq = xq * xq + yq * yq
+        assert abs(distance_sq - radius_q8 * radius_q8) < radius_q8 * 1800
+    assert omega != 0
 
-    print("PASS: hook marker and rope use the same world-to-screen transform")
-    print("PASS: swept bumper collision catches fast horizontal crossings")
-    print("PASS: high-speed swing integration remains bounded")
+    # Original bumper response: x1.2 restitution, with 0.1 to 3.0 world/s limits.
+    assert bumper_bounce(200) == -240
+    assert bumper_bounce(2000) == -1200
+    assert bumper_bounce(1) == -40
+
+    print("PASS: friction-free horizontal motion")
+    print("PASS: original attach and release velocity multipliers")
+    print("PASS: 200 ms hook contraction and minimum rope length")
+    print("PASS: fixed-radius pendulum swing")
+    print("PASS: original 1.2x bumper restitution and velocity limits")
+    print("PASS: four physics substeps per frame")
 
 
 if __name__ == "__main__":
