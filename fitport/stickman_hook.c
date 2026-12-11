@@ -3,6 +3,7 @@
  * Geometry is made from LVGL objects; no sprite sheets, skins or audio.
  */
 #include "ui.h"
+#include "generated_assets.h"
 typedef short i16;
 
 #define LEVEL_COUNT 6
@@ -10,12 +11,14 @@ typedef short i16;
 #define MAX_PLATFORMS 3
 #define MAX_HAZARDS 2
 #define ROPE_DOTS 7
-#define LIMB_DOTS 3
 #define SAVE_PATH "/user/hookrun.sav"
 #define SAVE_MAGIC 0x48524e31u
 #define GRAVITY 620
 #define HOOK_RANGE 152
-#define PLAYER_RADIUS 7
+#define PLAYER_RADIUS 9
+#define PLAYER_HALF_HEIGHT 20
+#define FAIL_RESTART_MS 850
+#define EV_RELEASED 8
 #define CAMERA_ANCHOR 85
 #define TIMER_PERIOD 33
 #define PHASE_PLAY 0
@@ -40,10 +43,7 @@ typedef struct {
     lv_obj_t *hazards[MAX_HAZARDS];
     lv_obj_t *hooks[MAX_HOOKS];
     lv_obj_t *rope[ROPE_DOTS];
-    lv_obj_t *head, *body;
-    lv_obj_t *arms[2][LIMB_DOTS];
-    lv_obj_t *legs[2][LIMB_DOTS];
-    lv_obj_t *goal_pole, *goal_bar;
+    lv_obj_t *player_sprite, *goal_sprite;
     lv_obj_t *level_label, *status_label;
     lv_obj_t *restart_button, *next_button, *next_label;
     lv_timer_t *timer;
@@ -52,6 +52,7 @@ typedef struct {
     i32 speed_mul_q8;
     i32 theta_q8, omega_q8, rope_radius;
     i32 camera_x, last_tick, level, hook_index;
+    u32 failed_at;
     u8 held, phase, unlocked, shown_phase;
 } HookRun;
 
@@ -140,6 +141,10 @@ static void show_box(lv_obj_t *o, i32 x, i32 y, i32 w, i32 h) {
     lv_obj_set_pos(o, x, y);
 }
 static void hide_box(lv_obj_t *o) { lv_obj_add_flag(o, FL_HIDDEN); }
+static void show_image(lv_obj_t *o, i32 x, i32 y) {
+    lv_obj_clear_flag(o, FL_HIDDEN);
+    lv_obj_set_pos(o, x, y);
+}
 
 static void render_level_label(HookRun *s) {
     char b[TXT_MAX];
@@ -218,6 +223,7 @@ static void mark_won(HookRun *s) {
 }
 static void mark_failed(HookRun *s) {
     s->phase = PHASE_FAILED;
+    s->failed_at = lv_tick_get();
     s->held = 0; s->hook_index = -1; s->omega_q8 = 0;
     render_status(s);
 }
@@ -286,9 +292,9 @@ static void check_platforms(HookRun *s, i32 old_y) {
         i32 left = (i32)p->x - PLAYER_RADIUS;
         i32 right = (i32)(p->x + p->w + PLAYER_RADIUS);
         i32 px = s->x >> 8;
-        if (old_y + (12 << 8) <= top && s->y + (12 << 8) >= top && px >= left && px <= right) {
+        if (old_y + (PLAYER_HALF_HEIGHT << 8) <= top && s->y + (PLAYER_HALF_HEIGHT << 8) >= top && px >= left && px <= right) {
             /* The grey pads are spring bumpers, not ordinary floors. */
-            s->y = top - (12 << 8);
+            s->y = top - (PLAYER_HALF_HEIGHT << 8);
             s->vy = -clamp_i32(s->vy * 5 / 4, 420 * 256, 950 * 256);
             s->vx = clamp_i32(s->vx * 5 / 4, -1100 * 256, 1100 * 256);
             s->speed_mul_q8 = s->speed_mul_q8 * 5 / 4;
@@ -302,8 +308,8 @@ static int hit_hazard(HookRun *s) {
     i32 px = s->x >> 8, py = s->y >> 8, i;
     for (i = 0; i < level->hazard_count; i++) {
         const RectSpec *h = &level->hazards[i];
-        if (px + 7 > h->x && px - 7 < h->x + h->w &&
-            py + 9 > h->y && py - 9 < h->y + h->h) return 1;
+        if (px + PLAYER_RADIUS > h->x && px - PLAYER_RADIUS < h->x + h->w &&
+            py + PLAYER_HALF_HEIGHT > h->y && py - PLAYER_HALF_HEIGHT < h->y + h->h) return 1;
     }
     return 0;
 }
@@ -346,15 +352,6 @@ static void simulate(HookRun *s, i32 dt) {
     }
 }
 
-/* Draw a segment as tiny circles; this avoids depending on LVGL line APIs. */
-static void draw_segment(lv_obj_t *dots[LIMB_DOTS], i32 ax, i32 ay, i32 bx, i32 by) {
-    i32 i;
-    for (i = 0; i < LIMB_DOTS; i++) {
-        i32 x = ax + (bx - ax) * (i + 1) / (LIMB_DOTS + 1);
-        i32 y = ay + (by - ay) * (i + 1) / (LIMB_DOTS + 1);
-        show_box(dots[i], x - 2, y - 2, 4, 4);
-    }
-}
 static void render_world(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 player_x = s->x >> 8, player_y = s->y >> 8;
@@ -370,7 +367,7 @@ static void render_world(HookRun *s) {
     for (i = 0; i < MAX_PLATFORMS; i++) {
         if (i < level->platform_count) {
             const RectSpec *p = &level->platforms[i];
-            show_box(s->platforms[i], p->x - camera, p->y, p->w, p->h);
+            show_image(s->platforms[i], p->x - camera + (p->w - 80) / 2, p->y - 40);
         } else hide_box(s->platforms[i]);
     }
     for (i = 0; i < MAX_HAZARDS; i++) {
@@ -382,11 +379,11 @@ static void render_world(HookRun *s) {
     for (i = 0; i < MAX_HOOKS; i++) {
         if (i < level->hook_count) {
             const HookPoint *h = &level->hooks[i];
-            show_box(s->hooks[i], h->x - camera + CAMERA_ANCHOR - 5, h->y - 5, 10, 10);
+            /* Hook points float freely; only the player-to-hook rope is drawn. */
+            show_box(s->hooks[i], h->x - camera - 5, h->y - 5, 10, 10);
         } else hide_box(s->hooks[i]);
     }
-    show_box(s->goal_pole, level->goal_x - camera - 2, level->goal_y - 32, 4, 64);
-    show_box(s->goal_bar, level->goal_x - camera + CAMERA_ANCHOR - 11, level->goal_y - 32, 22, 4);
+    show_image(s->goal_sprite, level->goal_x - camera - 42, level->goal_y - 20);
 
     if (s->hook_index >= 0) {
         const HookPoint *h = &level->hooks[s->hook_index];
@@ -401,12 +398,7 @@ static void render_world(HookRun *s) {
         for (i = 0; i < ROPE_DOTS; i++) hide_box(s->rope[i]);
     }
 
-    show_box(s->head, screen_x - 6, player_y - 25, 12, 12);
-    show_box(s->body, screen_x - 2, player_y - 10, 4, 16);
-    draw_segment(s->arms[0], screen_x, player_y - 6, screen_x - 11, player_y - 1);
-    draw_segment(s->arms[1], screen_x, player_y - 6, screen_x + 11, player_y - 1);
-    draw_segment(s->legs[0], screen_x, player_y + 5, screen_x - 9, player_y + 18);
-    draw_segment(s->legs[1], screen_x, player_y + 5, screen_x + 9, player_y + 18);
+    show_image(s->player_sprite, screen_x - 15, player_y - 20);
 }
 
 static void restart_click(lv_event_t *e) {
@@ -424,19 +416,21 @@ static void field_touch(lv_event_t *e) {
         if (s->phase == PHASE_WON) start_next_level(s);
         else if (s->phase == PHASE_FAILED) reset_level(s);
         else if (s->phase == PHASE_PLAY) s->held = 1;
-    } else if (code == 8 || code == 3) {
+    } else if (code == EV_RELEASED || code == 3) {
         s->held = 0;
         if (s->hook_index >= 0) release_hook(s);
     }
 }
 static void hook_tick(lv_timer_t *timer) {
     HookRun *s = (HookRun *)timer_user_data(timer);
-    i32 now = (i32)lv_tick_get();
-    i32 dt = now - s->last_tick;
+    u32 now = lv_tick_get();
+    i32 dt = (i32)(now - (u32)s->last_tick);
     if (dt < 1) dt = TIMER_PERIOD;
     if (dt > 50) dt = 50;
-    s->last_tick = now;
+    s->last_tick = (i32)now;
     simulate(s, dt);
+    if (s->phase == PHASE_FAILED && (u32)(now - s->failed_at) >= FAIL_RESTART_MS)
+        reset_level(s);
     render_world(s);
     render_status(s);
 }
@@ -444,7 +438,7 @@ static void hook_tick(lv_timer_t *timer) {
 static void *hook_create(lv_obj_t *root) {
     HookRun *s = (HookRun *)app_malloc(sizeof(HookRun));
     ProgressFile saved;
-    i32 i, j;
+    i32 i;
     if (!s) return 0;
     fill8(s, 0, sizeof(HookRun));
     s->level = 0;
@@ -460,8 +454,12 @@ static void *hook_create(lv_obj_t *root) {
     lv_obj_add_flag(s->field, FL_CLICKABLE);
     lv_obj_add_event_cb(s->field, field_touch, 0, s);
 
-    for (i = 0; i < MAX_PLATFORMS; i++)
-        s->platforms[i] = make_decor(root, 0, 0, 1, 1, 2, 0x7bef);
+    for (i = 0; i < MAX_PLATFORMS; i++) {
+        s->platforms[i] = lv_img_create(root);
+        lv_img_set_src(s->platforms[i], &HOOKRUN_BUMPER_IMAGE);
+        lv_obj_clear_flag(s->platforms[i], FL_CLICKABLE);
+        hide_box(s->platforms[i]);
+    }
     for (i = 0; i < MAX_HAZARDS; i++)
         s->hazards[i] = make_decor(root, 0, 0, 1, 1, 2, 0xf800);
     for (i = 0; i < MAX_HOOKS; i++)
@@ -469,16 +467,12 @@ static void *hook_create(lv_obj_t *root) {
     for (i = 0; i < ROPE_DOTS; i++)
         s->rope[i] = make_decor(root, 0, 0, 3, 3, 100, C_WHITE);
 
-    s->goal_pole = make_decor(root, 0, 0, 4, 64, 1, 0x07e0);
-    s->goal_bar = make_decor(root, 0, 0, 22, 4, 1, 0x07e0);
-    s->head = make_decor(root, 0, 0, 12, 12, 100, C_WHITE);
-    s->body = make_decor(root, 0, 0, 4, 16, 2, C_WHITE);
-    for (i = 0; i < 2; i++) {
-        for (j = 0; j < LIMB_DOTS; j++) {
-            s->arms[i][j] = make_decor(root, 0, 0, 4, 4, 100, C_WHITE);
-            s->legs[i][j] = make_decor(root, 0, 0, 4, 4, 100, C_WHITE);
-        }
-    }
+    s->goal_sprite = lv_img_create(root);
+    lv_img_set_src(s->goal_sprite, &HOOKRUN_FINISH_IMAGE);
+    lv_obj_clear_flag(s->goal_sprite, FL_CLICKABLE);
+    s->player_sprite = lv_img_create(root);
+    lv_img_set_src(s->player_sprite, &HOOKRUN_PLAYER_IMAGE);
+    lv_obj_clear_flag(s->player_sprite, FL_CLICKABLE);
     s->level_label = mk_text(root, 0, 7, SCREEN_W, FT_SMALL, C_WHITE, ALIGN_CENTER, "");
     s->status_label = mk_text(root, 0, 28, SCREEN_W, FT_SMALL, C_MUTED, ALIGN_CENTER, "");
     s->restart_button = mk_pill(root, 6, 344, 118, "Restart", 0, restart_click, s);
