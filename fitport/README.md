@@ -9,11 +9,12 @@ A stripped-down native swinging-platformer for the Samsung Galaxy Fit3. This is 
 - Keep holding to swing; release to launch using tangent velocity.
 - Gravity, air drag, spring-bouncer platforms, hazards, finish gates, camera follow and restart.
 - A compounding launch multiplier, increased by releases and bounces and capped at 3x.
+- Failed attempts automatically restart after a short 850 ms pause.
 - The original red Classic character, bumper and finish art, reduced to small 4-bit indexed LVGL bitmaps at watch resolution.
-- No alternate skins, skin shop, unlock economy, music or sound effects.
+- No alternate skins, cosmetic shop, cosmetic unlocks, music or sound effects.
 - Saves only the highest unlocked level. Writes happen on level progression, not every frame.
 
-Game objects are native LVGL boxes. The source includes a compact fixed-point sine table and integer square root, avoiding a dependency on libm or floating-point helper routines. The gameplay screen currently uses no bitmap sprites at all; the only bitmap is the 64 x 64 indexed-color app icon, already reduced to the toolkit's 4-bit format. The original game's full-resolution skin and UI images are intentionally not bundled.
+The scene uses native LVGL objects and `lv_img` descriptors. The Classic character, large bumper and finish artwork are extracted from their original atlases, trimmed, resized to watch-scale canvases and converted to transparent `INDEXED_4BIT` sprites. The high-resolution atlases and unused skins are not bundled. The fixed-point physics uses a compact sine table and integer square root, avoiding libm and floating-point helper routines. Hook nodes are free-floating anchors; only the active player-to-anchor rope is drawn.
 
 ## Build on GitHub, download on Windows
 
@@ -42,7 +43,7 @@ The toolkit's Android app is the straightforward supported route: open its Apps 
 - Release your finger to launch.
 - Restart resets the current level.
 - Next advances after a level is cleared.
-- Tapping the playfield after a miss retries; tapping after a clear advances.
+- A miss automatically restarts after 850 ms. Tapping during the pause retries immediately; tapping after a clear advances.
 
 ## Layout
 
@@ -50,4 +51,4 @@ All files for this port live in this directory. The website files in the reposit
 
 ## Status
 
-The native gameplay implementation and automated build workflow are present. The workflow still needs to complete successfully before the first installable package exists. A successful cloud build does not replace physical-watch testing of touch events, physics feel, frame rate and stability.
+The cloud build now compiles, generates the three LVGL sprites, validates the F3X package and publishes an artifact. Physical-watch testing is still required for touch event behavior, animation rendering, physics feel, frame rate and stability.
