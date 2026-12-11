@@ -80,7 +80,7 @@ def format_array(name: str, payload: bytes) -> str:
     rows = []
     for offset in range(0, len(payload), 12):
         rows.append("    " + ", ".join(f"0x{b:02x}" for b in payload[offset:offset + 12]) + ",")
-    return f"static const u8 {name}_DATA[] = {{\n" + "\n".join(rows) + "\n};\n"
+    return f"static const u8 {name}_DATA[] __attribute__((aligned(4))) = {{\n" + "\n".join(rows) + "\n};\n"
 
 
 def generate(output: Path) -> None:
