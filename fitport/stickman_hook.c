@@ -8,7 +8,7 @@ typedef short i16;
 
 #define MAX_HOOK_SPRITES 16
 #define MAX_PLATFORM_SPRITES 40
-#define ROPE_MAX_LENGTH 2048
+#define ROPE_MAX_LENGTH 1536
 #define SAVE_PATH "/user/hookrun.sav"
 #define SAVE_MAGIC 0x50564c32u
 #define GRAVITY SCREEN_H
