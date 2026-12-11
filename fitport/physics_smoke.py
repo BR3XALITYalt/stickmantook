@@ -67,6 +67,37 @@ def release_velocity(radius, theta_q8, omega_q8):
     return mul_q15(tangent_speed_q8, cs), mul_q15(-tangent_speed_q8, sn)
 
 
+def spring_crossing(old_x, old_y, new_x, new_y, platform_x, platform_w, platform_top, radius=9, half_height=20):
+    """Return the Q8 horizontal contact point for a swept top-side bumper hit."""
+    top = platform_top * 256
+    old_bottom = old_y + half_height * 256
+    new_bottom = new_y + half_height * 256
+    dy = new_y - old_y
+    if dy <= 0 or old_bottom > top or new_bottom < top:
+        return None
+    hit_x = old_x + cdiv((new_x - old_x) * (top - old_bottom), dy)
+    left = (platform_x - radius) * 256
+    right = (platform_x + platform_w + radius) * 256
+    return hit_x if left <= hit_x <= right else None
+
+
+def swing_substeps(radius, theta_q8, omega_q8, dt_ms):
+    """Same <=10 ms semi-implicit integration used by the native C source."""
+    steps = (dt_ms + 9) // 10
+    base, remainder = divmod(dt_ms, steps)
+    for index in range(steps):
+        slice_ms = base + (1 if index < remainder else 0)
+        angle = (theta_q8 >> 8) & 255
+        sn = sin_q15(angle)
+        accel = cdiv(-(GRAVITY * 41 * sn), 128 * radius)
+        omega_q8 += cdiv(accel * slice_ms, 1000)
+        theta_q8 = (theta_q8 + cdiv(omega_q8 * slice_ms, 1000)) & 65535
+    angle = (theta_q8 >> 8) & 255
+    x_q8 = (radius << 8) * sin_q15(angle) // 32768
+    y_q8 = (radius << 8) * cos_q15(angle) // 32768
+    return theta_q8, omega_q8, x_q8, y_q8
+
+
 def run():
     for angle in range(256):
         assert sin_q15(angle + 128) == -sin_q15(angle)
@@ -129,7 +160,24 @@ def run():
     print("PASS: spring pad reverses and boosts vertical velocity")
     print("PASS: collision half-height matches the bitmap player")
     print("PASS: automatic retry delay is timer-driven")
+    # Swept collision catches a bumper even when the player's final x has moved past it.
+    hit = spring_crossing(40 * 256, 270 * 256, 140 * 256, 340 * 256, 80, 30, 326)
+    assert hit is not None and 80 * 256 <= hit <= 110 * 256
+    miss = spring_crossing(40 * 256, 270 * 256, 200 * 256, 340 * 256, 80, 30, 326)
+    assert miss is None
+
+    # Sub-stepping a fast swing keeps each integration slice at 10 ms or less.
+    radius = 36
+    theta, omega = (-0.4 * 65536) & 65535, 18000
+    for _ in range(120):
+        theta, omega, x_q8, y_q8 = swing_substeps(radius, theta, omega, 50)
+        dist = ((x_q8 / 256) ** 2 + (y_q8 / 256) ** 2) ** 0.5
+        assert abs(dist - radius) < 1.1
+        assert -120000 < omega < 120000
+
     print("PASS: hook marker and rope use the same world-to-screen transform")
+    print("PASS: swept bumper collision catches fast horizontal crossings")
+    print("PASS: high-speed swing integration remains bounded")
 
 
 if __name__ == "__main__":
