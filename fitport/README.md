@@ -8,13 +8,13 @@ A stripped-down native swinging-platformer for the Samsung Galaxy Fit3. This is 
 - Hold the playfield to attach to the nearest nearby hook.
 - Keep holding to swing; release to launch using tangent velocity.
 - Gravity, air drag, spring-bouncer platforms, hazards, finish gates, camera follow and restart.
-- A compounding launch multiplier, increased by releases and bounces and capped at 3x.
+- Original-style hook attachment and fixed 1.2x release boost, without compounding.
 - Failed attempts automatically restart after a short 850 ms pause.
 - The original red Classic character, bumper and finish art, reduced to small 4-bit indexed LVGL bitmaps at watch resolution.
 - No alternate skins, cosmetic shop, cosmetic unlocks, music or sound effects.
 - Saves only the highest unlocked level. Writes happen on level progression, not every frame.
 
-The scene uses native LVGL objects and `lv_img` descriptors. The Classic character, large bumper and finish artwork are extracted from their original atlases, trimmed, resized to watch-scale canvases and converted to transparent `INDEXED_4BIT` sprites. The high-resolution atlases and unused skins are not bundled. The fixed-point physics uses a compact sine table and integer square root, avoiding libm and floating-point helper routines. Hook nodes are free-floating anchors; only the active player-to-anchor rope is drawn.
+The scene uses native LVGL objects and `lv_img` descriptors. Six Classic character poses (spawn, three swing poses, ball and victory), the large bumper, and finish artwork are extracted from their original atlases, trimmed, resized to watch-scale canvases and converted to RGB565 `TRUE_COLOR_ALPHA` images. The high-resolution atlases and unused skins are not bundled. The fixed-point physics uses a compact sine table and integer square root, avoiding libm and floating-point helper routines. Hook nodes are free-floating anchors; only the active player-to-anchor rope is drawn.
 
 ## Build on GitHub, download on Windows
 
