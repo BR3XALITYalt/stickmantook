@@ -134,10 +134,15 @@ def run():
     assert attach_factor == 1075
     assert release_factor == 1200
     base_speed = 240 * 256
-    released_speed = base_speed * release_factor // 1000
-    assert released_speed == 288 * 256
-    # Releasing repeatedly must not compound a persistent multiplier.
-    assert base_speed * release_factor // 1000 == released_speed
+    radius = 36
+    omega = (240 * 10430 // radius) * attach_factor // 1000
+    product = radius * omega
+    tangent_speed_q8 = (product // 10430) * 256 + (product % 10430) * 256 // 10430
+    released_speed = tangent_speed_q8 * release_factor // 1000
+    expected_speed = base_speed * attach_factor // 1000 * release_factor // 1000
+    assert abs(released_speed - expected_speed) <= 2 * 256
+    # The release factor is applied once, never accumulated across launches.
+    assert released_speed < base_speed * 140 // 100
 
     # Grey spring pads reverse downward velocity and add energy.
     incoming_vy = 520 * 256
