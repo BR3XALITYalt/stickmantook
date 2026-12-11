@@ -29248,13 +29248,17 @@
                 key: "updateCamera",
                 value: function(t) {
                     if (window.__stickmanHookMods && window.__stickmanHookMods.showWholeMap && this.stickman) {
-                        var mapWidth = Math.max(1, this.finishLine.x + .2),
-                            mapHeight = 1.2,
+                        // Measure the actual rendered level contents so hooks, platforms,
+                        // obstacles, the player, and other scene assets all fit in view.
+                        var mapBounds = this.container.getLocalBounds(),
+                            mapPadding = .14,
+                            mapWidth = Math.max(.1, mapBounds.width + mapPadding * 2),
+                            mapHeight = Math.max(.1, mapBounds.height + mapPadding * 2),
                             mapZoom = Math.min(1, this.ratio / mapWidth, 1 / mapHeight);
                         this.zoom = mapZoom;
                         this._wholeMapWasActive = !0;
-                        this.container.x = this.ratio / 2 - mapWidth / 2 * mapZoom;
-                        this.container.y = .5 - mapHeight / 2 * mapZoom;
+                        this.container.x = this.ratio / 2 - (mapBounds.x + mapBounds.width / 2) * mapZoom;
+                        this.container.y = .5 - (mapBounds.y + mapBounds.height / 2) * mapZoom;
                         return;
                     }
                     if (this._wholeMapWasActive) {
