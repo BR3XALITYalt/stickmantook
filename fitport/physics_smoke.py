@@ -141,9 +141,9 @@ def run():
     assert "show_image(s->rope_sprite, hx, h->y);" in source
 
     # Source bumpers preserve rotation, dimensions and bounce options.
-    assert "typedef struct { i16 x, y, w, h, rotation, bounce_q8, bounce_angle; } BumperSpec;" in source
+    assert "u8 w, h, rotation, bounce, bounce_angle;" in source
     assert "world_to_bumper(p" in source
-    assert "positive_angle_deci(p->rotation)" in source
+    assert "((i32)p->rotation * 3600) / 256" in source
     assert "p->bounce_angle != -32768" in source
 
     # With no drag, a horizontal launch retains exactly the same velocity.
