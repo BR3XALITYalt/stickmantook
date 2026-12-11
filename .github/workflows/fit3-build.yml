@@ -48,7 +48,7 @@ jobs:
 
       - name: Build F3X package
         run: |
-          python -I fit3-toolkit/src/f3x/build_f3x.py fitport/stickman_hook.c fitport/hookrun.f3x --name "Project Velcro" --icon fitport/project_velcro_icon.png
+          python -I fit3-toolkit/src/f3x/build_f3x.py fitport/stickman_hook.c fitport/project-velcro.f3x --name "Project Velcro" --icon fitport/project_velcro_icon.png
 
       - name: Validate F3X package
         run: |
@@ -57,7 +57,7 @@ jobs:
       - name: Upload installable app
         uses: actions/upload-artifact@v4
         with:
-          name: hookrun-f3x
+          name: project-velcro-f3x
           path: fitport/hookrun.f3x
           if-no-files-found: error
           retention-days: 30
