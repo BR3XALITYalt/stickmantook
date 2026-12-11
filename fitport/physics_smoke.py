@@ -98,6 +98,12 @@ def run():
     assert "#define GRAVITY SCREEN_H" in source
     assert "s->vx -= s->vx" not in source
     assert "s->hook_pull_ms = 200;" in source
+    assert "s->theta_q8 += s->omega_q8 * dt / 1000;" in source
+    assert "65535u" not in source
+    assert "#define MAX_PLATFORMS 32" in source
+    assert "static const LevelSpec LEVELS[LEVEL_COUNT]" in source
+    assert "{41,122,265,201,1,6,0,0," in source
+    assert "{41,122,524,201,2,11,0,0," in source
     assert "i32 n, base = dt / 4, remainder = dt % 4;" in source
     assert "s->omega_q8 = s->omega_q8 * 1075 / 1000;" in source
     assert "s->vx = s->vx * 6 / 5;" in source
@@ -141,6 +147,16 @@ def run():
         distance_sq = xq * xq + yq * yq
         assert abs(distance_sq - radius_q8 * radius_q8) < radius_q8 * 1800
     assert omega != 0
+
+    # Fractional turn lookup avoids the old 1.4-degree-per-tick angle quantization.
+    for angle_q8 in range(-65536, 65537, 257):
+        whole = angle_q8 // 256
+        fraction = angle_q8 - whole * 256
+        a = sin_q15(whole)
+        b = sin_q15(whole + 1)
+        interpolated = a + cdiv((b - a) * fraction, 256)
+        expected = round(__import__("math").sin(angle_q8 * 2 * __import__("math").pi / 65536) * 32767)
+        assert abs(interpolated - expected) < 45
 
     # Original bumper response: x1.2 restitution, with 0.1 to 3.0 world/s limits.
     assert bumper_bounce(200) == -240
