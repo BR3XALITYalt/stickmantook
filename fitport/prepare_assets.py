@@ -196,7 +196,7 @@ def main(output: Path) -> None:
         if name.startswith("BACKGROUND_"):
             # Keep the complete original vertical bitmap; the old fit operation
             # cropped most of its height and produced the wrong composition.
-            image = original.resize((62, 96), Image.Resampling.LANCZOS)
+            image = original.resize((52, 80), Image.Resampling.LANCZOS)
         elif name == "FINISH_LINE":
             image = ImageOps.fit(original, (4, 96), method=Image.Resampling.LANCZOS)
         else:
