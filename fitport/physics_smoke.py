@@ -144,7 +144,7 @@ def run():
     assert "u8 w, h, rotation, bounce, bounce_angle;" in source
     assert "world_to_bumper(p" in source
     assert "((i32)p->rotation * 3600) / 256" in source
-    assert "p->bounce_angle != -32768" in source
+    assert "p->bounce_angle != 255" in source
 
     # With no drag, a horizontal launch retains exactly the same velocity.
     x = y = vy = 0
