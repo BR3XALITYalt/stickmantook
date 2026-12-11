@@ -130,6 +130,11 @@ static i32 clamp_i32(i32 v, i32 lo, i32 hi) {
     if (v > hi) return hi;
     return v;
 }
+static i32 clamp_swing_omega(i32 omega, i32 radius) {
+    /* Keep tangential velocity under 800 px/s, independent of rope length. */
+    i32 limit = (800 * 10430) / radius;
+    return clamp_i32(omega, -limit, limit);
+}
 static lv_obj_t *make_decor(lv_obj_t *parent, i32 x, i32 y, i32 w, i32 h, i32 radius, u16 color) {
     lv_obj_t *o = mk_box(parent, x, y, w, h, radius, color);
     lv_obj_clear_flag(o, FL_CLICKABLE);
@@ -254,7 +259,7 @@ static void try_attach(HookRun *s) {
             i32 sn = sin_q15(best_angle), cs = cos_q15(best_angle);
             i32 vx = s->vx / 256, vy = s->vy / 256;
             i32 tangent = vx * cs - vy * sn;
-            s->omega_q8 = tangent * 41 / (128 * best_distance);
+            s->omega_q8 = clamp_swing_omega(tangent * 41 / (128 * best_distance), best_distance);
         }
     }
     s->hook_index = best_index;
@@ -342,6 +347,7 @@ static void simulate(HookRun *s, i32 dt) {
             i32 sn = sin_q15(angle);
             i32 angular_accel = -(GRAVITY * 41 * sn) / (128 * radius);
             s->omega_q8 += angular_accel * slice / 1000;
+            s->omega_q8 = clamp_swing_omega(s->omega_q8, radius);
             s->theta_q8 = (i32)(((u32)s->theta_q8 +
                 (u32)(s->omega_q8 * slice / 1000)) & 65535u);
         }
@@ -497,7 +503,7 @@ static void *hook_create(lv_obj_t *root) {
     lv_img_set_src(s->player_sprite, &HOOKRUN_PLAYER_IMAGE);
     lv_obj_clear_flag(s->player_sprite, FL_CLICKABLE);
     s->level_label = mk_text(root, 0, 7, SCREEN_W, FT_SMALL, C_WHITE, ALIGN_CENTER, "");
-    s->status_label = mk_text(root, 0, 28, SCREEN_W, FT_SMALL, C_MUTED, ALIGN_CENTER, "");
+    s->status_label = mk_text(root, 0, 33, SCREEN_W, FT_SMALL, C_MUTED, ALIGN_CENTER, "");
     s->restart_button = mk_pill(root, 6, 344, 118, "Restart", 0, restart_click, s);
     s->next_button = mk_pill(root, 132, 344, 118, "Next", &s->next_label, next_click, s);
     s->timer = lv_timer_create(hook_tick, TIMER_PERIOD, s);
