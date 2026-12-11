@@ -641,7 +641,7 @@ static void *hook_create(lv_obj_t *root) {
     HOOKRUN_IMG_SET_ZOOM(s->menu_background, zoom);
     lv_obj_set_pos(s->menu_background, (SCREEN_W - (64 * zoom / 256)) / 2, 0);
     lv_obj_clear_flag(s->menu_background, FL_CLICKABLE);
-    mk_text(s->menu_root, 0, 48, SCREEN_W, FT_LARGE, C_WHITE, ALIGN_CENTER, "PROJECT VELCRO");
+    mk_text(s->menu_root, 0, 48, SCREEN_W, FT_NAME, C_WHITE, ALIGN_CENTER, "PROJECT VELCRO");
     s->play_button = mk_pill(s->menu_root, (SCREEN_W - 176) / 2, SCREEN_H / 2 + 28,
                              176, "PLAY", 0, play_click, s);
     s->menu_hook = lv_img_create(s->menu_root);
