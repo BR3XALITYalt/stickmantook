@@ -441,8 +441,11 @@ static void simulate_step(HookRun *s, i32 dt) {
     {
         i32 px = s->x >> 8, py = s->y >> 8;
         if (px >= level->goal_x) { mark_won(s); return; }
+        /* Keep the fail boundary outside the visible play area. A small
+         * overshoot is recoverable; only fail once the player is clearly gone. */
         if (s->hook_index < 0 && s->vy > 0 &&
-            (py > (SCREEN_H * 115 / 100) || px < 0)) mark_failed(s);
+            (py > (SCREEN_H * 140 / 100) || px < -(PLAYER_RADIUS * 2)))
+            mark_failed(s);
     }
 }
 
