@@ -213,11 +213,6 @@ static void generate_level(HookRun *s) {
     level->goal_x = (i16)(offset + finish->finish_x);
     level->background_id = (u8)(random_next(s) & 1u);
 }
-static void show_box(lv_obj_t *o, i32 x, i32 y, i32 w, i32 h) {
-    lv_obj_clear_flag(o, FL_HIDDEN);
-    lv_obj_set_size(o, w, h);
-    lv_obj_set_pos(o, x, y);
-}
 static void hide_box(lv_obj_t *o) { lv_obj_add_flag(o, FL_HIDDEN); }
 static void show_image(lv_obj_t *o, i32 x, i32 y) {
     lv_obj_clear_flag(o, FL_HIDDEN);
