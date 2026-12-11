@@ -85,12 +85,15 @@ def swing_substeps(radius, theta_q8, omega_q8, dt_ms):
     """Same <=10 ms semi-implicit integration used by the native C source."""
     steps = (dt_ms + 9) // 10
     base, remainder = divmod(dt_ms, steps)
+    omega_limit = (800 * 10430) // radius
+    omega_q8 = max(-omega_limit, min(omega_limit, omega_q8))
     for index in range(steps):
         slice_ms = base + (1 if index < remainder else 0)
         angle = (theta_q8 >> 8) & 255
         sn = sin_q15(angle)
         accel = cdiv(-(GRAVITY * 41 * sn), 128 * radius)
         omega_q8 += cdiv(accel * slice_ms, 1000)
+        omega_q8 = max(-omega_limit, min(omega_limit, omega_q8))
         theta_q8 = (theta_q8 + cdiv(omega_q8 * slice_ms, 1000)) & 65535
     angle = (theta_q8 >> 8) & 255
     x_q8 = (radius << 8) * sin_q15(angle) // 32768
@@ -168,7 +171,7 @@ def run():
 
     # Sub-stepping a fast swing keeps each integration slice at 10 ms or less.
     radius = 36
-    theta, omega = (-0.4 * 65536) & 65535, 18000
+    theta, omega = (-0.4 * 65536) & 65535, 500000
     for _ in range(120):
         theta, omega, x_q8, y_q8 = swing_substeps(radius, theta, omega, 50)
         dist = ((x_q8 / 256) ** 2 + (y_q8 / 256) ** 2) ** 0.5
