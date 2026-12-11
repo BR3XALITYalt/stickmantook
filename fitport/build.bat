@@ -1,6 +1,8 @@
 @echo off
 setlocal
 if "%FIT3_TOOLKIT%"=="" set "FIT3_TOOLKIT=%USERPROFILE%\fit3-toolkit"
+python -I "%~dp0physics_smoke.py"
+if errorlevel 1 exit /b 1
 if not exist "%FIT3_TOOLKIT%\src\f3x\build_f3x.py" (
   echo FIT3_TOOLKIT must point to a Fit3 Toolkit checkout.
   echo Example: set FIT3_TOOLKIT=C:\src\fit3-toolkit
