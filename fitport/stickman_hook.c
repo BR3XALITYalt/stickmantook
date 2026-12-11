@@ -282,24 +282,33 @@ static void release_hook(HookRun *s) {
     s->hook_index = -1;
     s->rope_radius = 0;
 }
-static void check_platforms(HookRun *s, i32 old_y) {
+static void check_platforms(HookRun *s, i32 old_x, i32 old_y) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 i;
     if (s->vy < 0) return;
     for (i = 0; i < level->platform_count; i++) {
         const RectSpec *p = &level->platforms[i];
         i32 top = (i32)p->y << 8;
-        i32 left = (i32)p->x - PLAYER_RADIUS;
-        i32 right = (i32)(p->x + p->w + PLAYER_RADIUS);
-        i32 px = s->x >> 8;
-        if (old_y + (PLAYER_HALF_HEIGHT << 8) <= top && s->y + (PLAYER_HALF_HEIGHT << 8) >= top && px >= left && px <= right) {
-            /* The grey pads are spring bumpers, not ordinary floors. */
-            s->y = top - (PLAYER_HALF_HEIGHT << 8);
-            s->vy = -clamp_i32(s->vy * 5 / 4, 420 * 256, 950 * 256);
-            s->vx = clamp_i32(s->vx * 5 / 4, -1100 * 256, 1100 * 256);
-            s->speed_mul_q8 = s->speed_mul_q8 * 5 / 4;
-            if (s->speed_mul_q8 > 768) s->speed_mul_q8 = 768;
-            return;
+        i32 left = ((i32)p->x - PLAYER_RADIUS) << 8;
+        i32 right = ((i32)(p->x + p->w + PLAYER_RADIUS)) << 8;
+        i32 old_bottom = old_y + (PLAYER_HALF_HEIGHT << 8);
+        i32 new_bottom = s->y + (PLAYER_HALF_HEIGHT << 8);
+        i32 dy = s->y - old_y;
+        if (dy > 0 && old_bottom <= top && new_bottom >= top) {
+            /* Interpolate horizontal position at the actual crossing time.
+             * This avoids missing a narrow bumper during a fast fall. */
+            i32 hit_x = old_x + ((s->x - old_x) * (top - old_bottom)) / dy;
+            if (hit_x >= left && hit_x <= right) {
+                i32 impact = s->vy;
+                s->x = hit_x;
+                s->y = top - (PLAYER_HALF_HEIGHT << 8);
+                /* Original bumper behavior reflects the normal velocity,
+                 * boosts it by about 1.2x, and enforces a minimum rebound. */
+                s->vy = -clamp_i32(impact * 6 / 5, 100 * 256, 950 * 256);
+                s->speed_mul_q8 = s->speed_mul_q8 * 5 / 4;
+                if (s->speed_mul_q8 > 768) s->speed_mul_q8 = 768;
+                return;
+            }
         }
     }
 }
@@ -319,29 +328,39 @@ static void simulate(HookRun *s, i32 dt) {
     if (s->held && s->hook_index < 0) try_attach(s);
 
     if (s->hook_index >= 0) {
-        i32 angle = (s->theta_q8 >> 8) & 255;
-        i32 sn = sin_q15(angle);
         i32 radius = s->rope_radius;
-        i32 angular_accel = -(GRAVITY * 41 * sn) / (128 * radius);
-        s->omega_q8 += angular_accel * dt / 1000;
-        s->theta_q8 = (i32)(((u32)s->theta_q8 + (u32)(s->omega_q8 * dt / 1000)) & 65535u);
-        angle = (s->theta_q8 >> 8) & 255;
-        sn = sin_q15(angle);
+        const HookPoint *h = &level->hooks[s->hook_index];
+        /* High-speed swings can rotate by many table steps per frame.
+         * Integrate in <=10 ms slices to keep the rope stable. */
+        i32 steps = (dt + 9) / 10;
+        i32 step_dt = dt / steps;
+        i32 remainder = dt % steps;
+        i32 n;
+        for (n = 0; n < steps; n++) {
+            i32 slice = step_dt + (n < remainder ? 1 : 0);
+            i32 angle = (s->theta_q8 >> 8) & 255;
+            i32 sn = sin_q15(angle);
+            i32 angular_accel = -(GRAVITY * 41 * sn) / (128 * radius);
+            s->omega_q8 += angular_accel * slice / 1000;
+            s->theta_q8 = (i32)(((u32)s->theta_q8 +
+                (u32)(s->omega_q8 * slice / 1000)) & 65535u);
+        }
         {
+            i32 angle = (s->theta_q8 >> 8) & 255;
+            i32 sn = sin_q15(angle);
             i32 cs = cos_q15(angle);
-            const HookPoint *h = &level->hooks[s->hook_index];
             s->x = ((i32)h->x << 8) + ((radius << 8) * sn) / 32768;
             s->y = ((i32)h->y << 8) + ((radius << 8) * cs) / 32768;
         }
     } else {
-        i32 old_y = s->y;
+        i32 old_x = s->x, old_y = s->y;
         s->vy += GRAVITY * 256 * dt / 1000;
         s->vx -= s->vx * 2 * dt / 1000;
         s->x += s->vx * dt / 1000;
         s->y += s->vy * dt / 1000;
         s->vx = clamp_i32(s->vx, -1100 * 256, 1100 * 256);
         s->vy = clamp_i32(s->vy, -1100 * 256, 1100 * 256);
-        check_platforms(s, old_y);
+        check_platforms(s, old_x, old_y);
     }
 
     if (hit_hazard(s)) { mark_failed(s); return; }
