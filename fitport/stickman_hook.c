@@ -431,7 +431,7 @@ static void check_platforms(HookRun *s) {
         velocity = use_y ? local_vy : local_vx;
 
         if (p->bounce & 0x80u) {
-            magnitude = mul_div_i32(p->bounce & 0x7fu, SCREEN_H, 32);
+            magnitude = (i32)(p->bounce & 0x7fu) * SCREEN_H * 8;
             velocity = velocity > 0 ? -magnitude : magnitude;
         } else {
             i32 bounce = p->bounce ? ((i32)p->bounce << 3) : 307;
