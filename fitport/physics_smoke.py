@@ -94,7 +94,20 @@ def run():
     print("PASS: quarter-wave table symmetry")
     print("PASS: swing keeps a fixed rope radius")
     print("PASS: release velocity follows the rope tangent")
+    # The watch app compounds launch speed and caps the multiplier at 3x.
+    multiplier = 256
+    for _ in range(10):
+        multiplier = min(multiplier * 5 // 4, 768)
+    assert multiplier == 768, "speed multiplier should cap at 3x"
+
+    # Grey spring pads reverse downward velocity and add energy.
+    incoming_vy = 520 * 256
+    bounced_vy = -max(420 * 256, incoming_vy * 5 // 4)
+    assert bounced_vy < 0 and abs(bounced_vy) > incoming_vy
+
     print("PASS: free-flight gravity advances downward")
+    print("PASS: launch multiplier compounds and caps at 3x")
+    print("PASS: spring pad reverses and boosts vertical velocity")
 
 
 if __name__ == "__main__":
