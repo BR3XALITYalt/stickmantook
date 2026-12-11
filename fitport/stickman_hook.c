@@ -334,6 +334,8 @@ static void try_attach(HookRun *s) {
                 refined_angle = candidate;
             }
         }
+        /* atan2 in the original returns the principal angle [-pi, pi]. */
+        if (refined_angle > (128 << 8)) refined_angle -= (256 << 8);
         s->theta_q8 = refined_angle;
         s->rope_radius_q8 = (i32)isqrt_u32((u32)best_distance_sq) << 8;
         {
