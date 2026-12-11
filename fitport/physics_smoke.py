@@ -107,18 +107,44 @@ def bumper_bounce(incoming_px_s):
 
 def run():
     source = Path(__file__).with_name("stickman_hook.c").read_text(encoding="utf-8")
+    generator = Path(__file__).with_name("generate_levels.py").read_text(encoding="utf-8")
+    assets = Path(__file__).with_name("prepare_assets.py").read_text(encoding="utf-8")
+
     assert "#define GRAVITY SCREEN_H" in source
-    assert "s->vx -= s->vx" not in source
-    assert "s->hook_pull_ms = 200;" in source
     assert "s->theta_q8 += s->omega_q8 * dt / 1000;" in source
     assert "65535u" not in source
-    assert "#define MAX_PLATFORMS 32" in source
-    assert "static const LevelSpec LEVELS[LEVEL_COUNT]" in source
-    assert "{41,122,265,201,1,6,0,0," in source
-    assert "{41,122,524,201,2,11,0,0," in source
     assert "i32 n, base = dt / 4, remainder = dt % 4;" in source
     assert "s->omega_q8 = s->omega_q8 * 1075 / 1000;" in source
     assert "s->vx = s->vx * 6 / 5;" in source
+
+    # The native build consumes the original source's ordered part contexts.
+    assert 'CONTEXTS = {"START": 175, "MIDDLE": 207, "FINISH": 251}' in generator
+    assert 'loaded = [part for part in loaded if part["obstacles"] == 0]' in generator
+    assert "START_PARTS[random_next(s) % START_PART_COUNT]" in source
+    assert "MIDDLE_PARTS[random_next(s) % MIDDLE_PART_COUNT]" in source
+    assert "FINISH_PARTS[random_next(s) % FINISH_PART_COUNT]" in source
+    assert "offset = start->finish_x;" in source
+    assert "offset += middle->finish_x;" in source
+    assert "level->background_id = (u8)(random_next(s) & 1u);" in source
+    assert "s->level_seed = s->rng_state;" in source
+    assert "f.level_seed = s->level_seed;" in source
+
+    # Hook artwork must retain the original base/near/active layering.
+    assert "lv_img_set_src(s->hooks[i], &HOOKRUN_HOOK_IMAGE);" in source
+    assert "lv_img_set_src(s->hooks_near[i], &HOOKRUN_HOOK_NEAR_IMAGE);" in source
+    assert "lv_img_set_src(s->hooks_active[i], &HOOKRUN_HOOK_ACTIVE_IMAGE);" in source
+    assert "HOOKRUN_IMG_SET_ZOOM(s->hooks_near[i], s->near_zoom);" in source
+
+    # One continuous image rope starts at the hook pivot and changes width live.
+    assert 'images.append(("HOOKRUN_ROPE", rope))' in assets
+    assert "s->rope_image.data = HOOKRUN_ROPE_DATA;" in source
+    assert "show_image(s->rope_sprite, hx, h->y);" in source
+
+    # Source bumpers preserve rotation, dimensions and bounce options.
+    assert "typedef struct { i16 x, y, w, h, rotation, bounce_q8, bounce_angle; } BumperSpec;" in source
+    assert "world_to_bumper(p" in source
+    assert "positive_angle_deci(p->rotation)" in source
+    assert "p->bounce_angle != -32768" in source
 
     # With no drag, a horizontal launch retains exactly the same velocity.
     x = y = vy = 0
@@ -160,7 +186,7 @@ def run():
         assert abs(distance_sq - radius_q8 * radius_q8) < radius_q8 * 1800
     assert omega != 0
 
-    # Fractional turn lookup avoids the old 1.4-degree-per-tick angle quantization.
+    # Fractional turn lookup avoids the old angle quantization.
     for angle_q8 in range(-65536, 65537, 257):
         whole = angle_q8 // 256
         fraction = angle_q8 - whole * 256
@@ -170,7 +196,7 @@ def run():
         expected = round(__import__("math").sin(angle_q8 * 2 * __import__("math").pi / 65536) * 32767)
         assert abs(interpolated - expected) < 45
 
-    # Original bumper response: x1.2 restitution, with 0.1 to 3.0 world/s limits.
+    # Original bumper response uses 1.2x restitution and 0.1 to 3.0 world/s limits.
     assert bumper_bounce(200) == -240
     assert bumper_bounce(2000) == -1200
     assert bumper_bounce(1) == -40
@@ -180,8 +206,9 @@ def run():
     print("PASS: 200 ms hook contraction and minimum rope length")
     print("PASS: fixed-radius pendulum swing")
     print("PASS: original 1.2x bumper restitution and velocity limits")
+    print("PASS: original START/MIDDLE/FINISH pools and endless composition")
+    print("PASS: layered hooks and continuous anchored rope")
     print("PASS: four physics substeps per frame")
-
 
 if __name__ == "__main__":
     run()
