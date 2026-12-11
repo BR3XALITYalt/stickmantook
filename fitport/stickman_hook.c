@@ -710,8 +710,8 @@ static void *hook_create(lv_obj_t *root) {
     HookRun *s = (HookRun *)app_malloc(sizeof(HookRun));
     ProgressFile saved;
     i32 i;
-    u16 zoom_h = (u16)((SCREEN_H * 256) / 96);
-    u16 zoom_w = (u16)((SCREEN_W * 256) / 62);
+    u16 zoom_h = (u16)((SCREEN_H * 256) / 80);
+    u16 zoom_w = (u16)((SCREEN_W * 256) / 52);
     u16 zoom = zoom_h > zoom_w ? zoom_h : zoom_w;
     if (!s) return 0;
     fill8(s, 0, sizeof(HookRun));
@@ -740,7 +740,7 @@ static void *hook_create(lv_obj_t *root) {
     HOOKRUN_IMG_SET_PIVOT(s->background_sprite, 0, 0);
     HOOKRUN_IMG_SET_ZOOM(s->background_sprite, zoom);
     lv_obj_clear_flag(s->background_sprite, FL_CLICKABLE);
-    lv_obj_set_pos(s->background_sprite, (SCREEN_W - (62 * zoom / 256)) / 2, 0);
+    lv_obj_set_pos(s->background_sprite, (SCREEN_W - (52 * zoom / 256)) / 2, 0);
 
     s->field = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x0000);
     set_bg_opa(s->field, 0);
@@ -814,7 +814,7 @@ static void *hook_create(lv_obj_t *root) {
     lv_img_set_src(s->menu_background, &HOOKRUN_BACKGROUND_1_IMAGE);
     HOOKRUN_IMG_SET_PIVOT(s->menu_background, 0, 0);
     HOOKRUN_IMG_SET_ZOOM(s->menu_background, zoom);
-    lv_obj_set_pos(s->menu_background, (SCREEN_W - (64 * zoom / 256)) / 2, 0);
+    lv_obj_set_pos(s->menu_background, (SCREEN_W - (52 * zoom / 256)) / 2, 0);
     lv_obj_clear_flag(s->menu_background, FL_CLICKABLE);
     mk_text(s->menu_root, 0, 48, SCREEN_W, FT_NAME, C_WHITE, ALIGN_CENTER, "PROJECT VELCRO");
     s->play_button = mk_pill(s->menu_root, (SCREEN_W - 176) / 2, SCREEN_H / 2 + 28,
