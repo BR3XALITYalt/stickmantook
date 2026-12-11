@@ -580,7 +580,7 @@ static void *hook_create(lv_obj_t *root) {
         saved.magic == SAVE_MAGIC && saved.unlocked >= 1 && saved.unlocked <= LEVEL_COUNT)
         s->unlocked = saved.unlocked;
 
-    s->background_sprite = lv_img_create(root);
+    s->background_sprite = lv_img_create(s->game_root);
     lv_img_set_src(s->background_sprite, &HOOKRUN_BACKGROUND_IMAGE);
     HOOKRUN_IMG_SET_PIVOT(s->background_sprite, 0, 0);
     HOOKRUN_IMG_SET_ZOOM(s->background_sprite, zoom);
@@ -594,7 +594,7 @@ static void *hook_create(lv_obj_t *root) {
     lv_obj_add_event_cb(s->field, field_touch, 0, s);
 
     for (i = 0; i < MAX_PLATFORMS; i++) {
-        s->platforms[i] = lv_img_create(root);
+        s->platforms[i] = lv_img_create(s->game_root);
         lv_img_set_src(s->platforms[i], &HOOKRUN_BUMPER_IMAGE);
         lv_obj_clear_flag(s->platforms[i], FL_CLICKABLE);
         hide_box(s->platforms[i]);
@@ -604,29 +604,29 @@ static void *hook_create(lv_obj_t *root) {
         s->rope[i] = make_decor(root, 0, 0, 4, 4, 0, C_WHITE);
 
     for (i = 0; i < MAX_HOOKS; i++) {
-        s->hooks[i] = lv_img_create(root);
+        s->hooks[i] = lv_img_create(s->game_root);
         lv_img_set_src(s->hooks[i], &HOOKRUN_HOOK_NEAR_IMAGE);
         lv_obj_clear_flag(s->hooks[i], FL_CLICKABLE);
         hide_box(s->hooks[i]);
     }
 
-    s->finish_line_sprite = lv_img_create(root);
+    s->finish_line_sprite = lv_img_create(s->game_root);
     lv_img_set_src(s->finish_line_sprite, &HOOKRUN_FINISH_LINE_IMAGE);
     HOOKRUN_IMG_SET_PIVOT(s->finish_line_sprite, 0, 0);
     HOOKRUN_IMG_SET_ZOOM(s->finish_line_sprite, zoom);
     lv_obj_clear_flag(s->finish_line_sprite, FL_CLICKABLE);
 
-    s->goal_sprite = lv_img_create(root);
+    s->goal_sprite = lv_img_create(s->game_root);
     lv_img_set_src(s->goal_sprite, &HOOKRUN_FINISH_IMAGE);
     lv_obj_clear_flag(s->goal_sprite, FL_CLICKABLE);
 
-    s->player_sprite = lv_img_create(root);
+    s->player_sprite = lv_img_create(s->game_root);
     lv_img_set_src(s->player_sprite, &HOOKRUN_PLAYER_SPAWN_IMAGE);
     lv_obj_clear_flag(s->player_sprite, FL_CLICKABLE);
     s->player_pose = 255;
 
     for (i = 0; i < 4; i++) {
-        s->score_images[i] = lv_img_create(root);
+        s->score_images[i] = lv_img_create(s->game_root);
         lv_obj_clear_flag(s->score_images[i], FL_CLICKABLE);
     }
 
