@@ -38,6 +38,18 @@ def cos_q15(angle):
     return sin_q15(angle + 64)
 
 
+def sin_turn_q15(angle_q8):
+    whole = angle_q8 // 256
+    fraction = angle_q8 - whole * 256
+    a = sin_q15(whole)
+    b = sin_q15(whole + 1)
+    return a + cdiv((b - a) * fraction, 256)
+
+
+def cos_turn_q15(angle_q8):
+    return sin_turn_q15(angle_q8 + 64 * 256)
+
+
 def mul_q15(value, fraction):
     whole = cdiv(value, 32768)
     remainder = value - whole * 32768
@@ -53,29 +65,29 @@ def free_flight_step(x, y, vx, vy, dt_ms):
 
 
 def hook_attach(vx_q8, vy_q8, angle, radius_px):
-    tangent_q8 = mul_q15(vx_q8, cos_q15(angle)) - mul_q15(vy_q8, sin_q15(angle))
+    angle_q8 = angle * 256
+    tangent_q8 = mul_q15(vx_q8, cos_turn_q15(angle_q8)) - mul_q15(vy_q8, sin_turn_q15(angle_q8))
     radius_q8 = radius_px << 8
     omega = cdiv(tangent_q8 * 10430, radius_q8)
     return cdiv(omega * ATTACH_FACTOR, 1000)
 
 
 def swing_step(radius_q8, theta_q8, omega_q8, dt_ms):
-    angle = (theta_q8 >> 8) & 255
-    sn = sin_q15(angle)
+    angle_q8 = theta_q8
+    sn = sin_turn_q15(angle_q8)
     angular_accel = cdiv(-(GRAVITY * 82 * sn), radius_q8)
     omega_q8 += cdiv(angular_accel * dt_ms, 1000)
-    theta_q8 = (theta_q8 + cdiv(omega_q8 * dt_ms, 1000)) & 65535
-    angle = (theta_q8 >> 8) & 255
-    x_q8 = radius_q8 * sin_q15(angle) // 32768
-    y_q8 = radius_q8 * cos_q15(angle) // 32768
+    theta_q8 += cdiv(omega_q8 * dt_ms, 1000)
+    x_q8 = radius_q8 * sin_turn_q15(theta_q8) // 32768
+    y_q8 = radius_q8 * cos_turn_q15(theta_q8) // 32768
     return theta_q8, omega_q8, x_q8, y_q8
 
 
 def release_speed(radius_q8, omega_q8, theta_q8):
-    angle = (theta_q8 >> 8) & 255
+    angle_q8 = theta_q8
     tangent_q8 = cdiv(radius_q8 * omega_q8, 10430)
-    vx = mul_q15(tangent_q8, cos_q15(angle))
-    vy = mul_q15(-tangent_q8, sin_q15(angle))
+    vx = mul_q15(tangent_q8, cos_turn_q15(angle_q8))
+    vy = mul_q15(-tangent_q8, sin_turn_q15(angle_q8))
     return cdiv(vx * 6, 5), cdiv(vy * 6, 5)
 
 
