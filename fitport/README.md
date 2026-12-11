@@ -1,4 +1,4 @@
-# Fit3 port: Hook Run
+# Fit3 port: Project Velcro
 
 A stripped-down native swinging-platformer for the Samsung Galaxy Fit3. This is a separate watch app, not a web page, and it does not modify the browser game.
 
@@ -24,8 +24,8 @@ You do **not** need Linux, WSL, Docker, or the ARM compiler installed on your Wi
 2. Select **Build Fit3 app**.
 3. Click **Run workflow** and run it on `main`. Changes under `fitport/` also trigger a build automatically.
 4. Open the completed run.
-5. Under **Artifacts**, download `hookrun-f3x`.
-6. Extract the ZIP. It contains `hookrun.f3x`.
+5. Under **Artifacts**, download `project-velcro-f3x`.
+6. Extract the ZIP. It contains `project-velcro.f3x`.
 
 The workflow converts the selected original game art into small LVGL bitmaps, runs fixed-point physics smoke checks, compiles with the ARM embedded compiler, and validates the F3X package before uploading it. Failed checks prevent an artifact from being published.
 
