@@ -64,7 +64,6 @@ typedef struct {
     u8 held, phase, unlocked, shown_phase, player_pose, ignore_next_collision, in_menu;
 } HookRun;
 
-/* Six deliberately small, hand-authored courses. Coordinates are watch pixels. */
 /* Original START000-START005 level records. Source coordinates are
  * height-normalized; 402 pixels represent one source world unit. */
 static const LevelSpec LEVELS[LEVEL_COUNT] = {
@@ -325,7 +324,10 @@ static void try_attach(HookRun *s) {
             if (dot > best_dot) { best_dot = dot; best_angle = angle; }
         }
         refined_angle = best_angle << 8;
-        for (candidate = refined_angle - 128; candidate <= refined_angle + 128; candidate++) {
+        {
+            i32 first_candidate = refined_angle - 128;
+            i32 last_candidate = refined_angle + 128;
+            for (candidate = first_candidate; candidate <= last_candidate; candidate++) {
             i32 dot = dx * sin_turn_q15(candidate) + dy * cos_turn_q15(candidate);
             if (dot > refined_dot) {
                 refined_dot = dot;
