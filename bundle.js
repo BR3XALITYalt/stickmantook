@@ -28148,10 +28148,10 @@
                 return d()(this, e), (n = x()(this, g()(e).call(this))).radius = .017, n.r = 0, n.theta = 0, n.vtheta = 0, n.speed = new ta(0, 0), n.acceleration = new ta(0, 0), n.hook = null, n.rope = null, n.hookTrace = new Jr, n.hookTraceStarted = !1, n.hookPullRemaining = 0, n.applyGravity = !0, n.trail = null, n.sprite = null, n.shadow = null, n.skin = null, n.angularVelocity = 0, n.step = function(t) {
                     if (n.hook) {
                         n.hookPullRemaining > 0 && (n.r -= .3 * Math.min(t, n.hookPullRemaining), n.r < .05 && (n.r = .05, n.hookPullRemaining = 0), n.hookPullRemaining -= t);
-                        var e = -Sc.instance.gravity.y * Math.sin(n.theta) / n.r;
+                        var e = -Sc.instance.gravity.y * (window.__stickmanHookMods ? window.__stickmanHookMods.gravityMultiplier : 1) * Math.sin(n.theta) / n.r;
                         n.vtheta += e * t, n.theta += n.vtheta * t, n.position.set(n.r * Math.sin(n.theta) + n.hook.position.x, n.r * Math.cos(n.theta) + n.hook.position.y), n.rotation = -n.theta, n.rope.rotation = -n.theta + Math.PI / 2, n.rope.position.set(n.hook.position.x, n.hook.position.y), n.rope.visible = !0, n.rope.scale.x = n.r, n.vtheta > 0 ? n.scale.x = n.scale.y : (n.scale.x = -n.scale.y, n.shadow.x *= -1), Math.abs(n.vtheta) < .5 ? n.gotoFrame("hooked0") : n.theta < 0 && n.vtheta < 0 || n.theta > 0 && n.vtheta > 0 ? n.gotoFrame("hooked1") : n.gotoFrame("hooked2"), n.speed.set(n.r * n.vtheta * Math.cos(n.theta), -n.r * n.vtheta * Math.sin(n.theta), 0), window.__stickmanHookMods && window.__stickmanHookMods.traceHookPath && (n.hookTrace.parent || n.parent.addChildAt(n.hookTrace, 1), n.hookTraceStarted ? n.hookTrace.lineTo(n.position.x, n.position.y) : (n.hookTrace.lineStyle(.003, 65535, .9).moveTo(n.position.x, n.position.y), n.hookTraceStarted = !0)), (!window.__stickmanHookMods || !window.__stickmanHookMods.traceHookPath) && n.hookTrace.parent && (n.hookTrace.parent.removeChild(n.hookTrace), n.hookTrace.clear(), n.hookTraceStarted = !1)
                     } else {
-                        n.acceleration = n.speed.clone().multiplyScalar(-Sc.AIR_FRICTION), n.applyGravity && n.acceleration.add(Sc.instance.gravity), n.speed.add(n.acceleration.clone().multiplyScalar(t));
+                        n.acceleration = n.speed.clone().multiplyScalar(-Sc.AIR_FRICTION), n.applyGravity && n.acceleration.add(Sc.instance.gravity.clone().multiplyScalar(window.__stickmanHookMods ? window.__stickmanHookMods.gravityMultiplier : 1)), n.speed.add(n.acceleration.clone().multiplyScalar(t));
                         var r = n.speed.clone().multiplyScalar(t);
                         n.position.set(n.position.x + r.x, n.position.y + r.y), n.rotation += n.angularVelocity * t
                     }
@@ -28163,7 +28163,7 @@
                     };
                     n.theta = Math.atan2(e.x, -e.y), n.r = Math.sqrt(e.x * e.x + e.y * e.y), n.vtheta = -(Math.cos(n.theta) * -n.speed.x + Math.sin(n.theta) * n.speed.y) / n.r, n.vtheta *= ia, n.hookTrace.clear(), n.hookTraceStarted = !1, n.hook = t, n.hookPullRemaining = .2, n.parent.addChildAt(n.rope, 1), n.gotoFrame("hooked2")
                 }, n.unhook = function() {
-                    n.hook && (n.speed.multiplyScalar(oa), n.angularVelocity = 20 * n.speed.x, n.parent.removeChild(n.rope), n.hookTrace.parent && n.hookTrace.parent.removeChild(n.hookTrace), n.hookTrace.clear(), n.hookTraceStarted = !1, n.hook = null, n.hookPullRemaining = 0, n.gotoFrame("ball"), n.scale.x = n.scale.y)
+                    n.hook && (n.speed.multiplyScalar(oa * (window.__stickmanHookMods ? window.__stickmanHookMods.releaseBoost : 1)), n.angularVelocity = 20 * n.speed.x, n.parent.removeChild(n.rope), n.hookTrace.parent && n.hookTrace.parent.removeChild(n.hookTrace), n.hookTrace.clear(), n.hookTraceStarted = !1, n.hook = null, n.hookPullRemaining = 0, n.gotoFrame("ball"), n.scale.x = n.scale.y)
                 }, n.onHit = function(t) {
                     n.hookPullRemaining = 0, n.hook || (n.gotoFrame("ball"), n.angularVelocity = 20 * n.speed.x)
                 }, n.skin = t, n.sprite = new fo(sa(n.skin).animations[t.id]), n.sprite.anchor.set(.5, .5), n.rope = new Jr, n.rope.lineStyle(.002, 16777215).moveTo(0, 0).lineTo(1, 0), n.on("added", function(t) {
@@ -28275,7 +28275,7 @@
         os = n.n(is);
 
     function as(t) {
-        return !t.condition || (t.condition.level <= Sc.instance.level + 1 || !(!t.condition.ad && !t.condition.shortcut) && (Sc.instance.playerInfos && Sc.instance.playerInfos.unlockedSkins && Sc.instance.playerInfos.unlockedSkins.includes(t.id)))
+        return !!(window.__stickmanHookMods && window.__stickmanHookMods.unlockAllSkins) || !t.condition || (t.condition.level <= Sc.instance.level + 1 || !(!t.condition.ad && !t.condition.shortcut) && (Sc.instance.playerInfos && Sc.instance.playerInfos.unlockedSkins && Sc.instance.playerInfos.unlockedSkins.includes(t.id)))
     }
 
     function ss() {
@@ -28925,7 +28925,7 @@
         }(t, e);
         if (n) {
             t.onHit && t.onHit(e), e.onHit && e.onHit(t);
-            var r = e.bounciness || fs;
+            var r = (e.bounciness || fs) * (window.__stickmanHookMods ? window.__stickmanHookMods.bounceMultiplier : 1);
             if (t.hook) {
                 if (t.ignoreNextCollision) return;
                 return t.ignoreNextCollision = !0, t.theta -= t.vtheta / 60, void(e.bounceForce ? t.vtheta = e.bounceForce * (t.vtheta > 0 ? -1 : 1) / t.r : (t.vtheta *= -r, (!window.__stickmanHookMods || !window.__stickmanHookMods.removeVelocityCap) && t.vtheta * t.r > 3 && (t.vtheta = 3 / t.r)))
@@ -29143,7 +29143,7 @@
                         r.stickman.ignoreNextCollision = !1;
                         for (var n = 0; n < Rs; n++) r.substep(e / Rs);
                         var i = r.findClosestHook();
-                        i !== r.closestHook && (i.isNear(!0), r.closestHook && r.closestHook.isNear(!1), r.closestHook = i), r.closestHook.step(e), !r.completed && r.stickman.x > r.finishLine.x && r.onComplete(), !r.completed && (r.stickman.y > 1.15 || r.stickman.x < 0) && !r.stickman.hook && r.stickman.speed.y > 0 && r.onDead(), r.updateCamera(t), r.confettis.forEach(function(t) {
+                        i !== r.closestHook && (i.isNear(!0), r.closestHook && r.closestHook.isNear(!1), r.closestHook = i), r.closestHook.step(e), !r.completed && r.stickman.x > r.finishLine.x && r.onComplete(), !(window.__stickmanHookMods && window.__stickmanHookMods.noFail) && !r.completed && (r.stickman.y > 1.15 || r.stickman.x < 0) && !r.stickman.hook && r.stickman.speed.y > 0 && r.onDead(), r.updateCamera(t), r.confettis.forEach(function(t) {
                             t.x += t.vx * e, t.y += t.vy * e
                         });
                         var o = (r.stickman.x - r.ld.spawnPoint.x) / (r.finishLine.x - r.ld.spawnPoint.x);
