@@ -19,6 +19,12 @@
     noFail: false,
     freecamEnabled: false,
     trackStickmanCamera: false,
+    cameraSmoothing: 0,
+    hitboxDebug: false,
+    flyCameraEnabled: false,
+    flyCameraMoveX: 0,
+    flyCameraMoveY: 0,
+    flyCameraZoom: 1,
     showWholeMap: false,
     currentSpeedMph: 0,
     updateSpeed(gameUnitsPerSecond) {
@@ -407,18 +413,148 @@
     }, true);
 
     document.addEventListener("wheel", event => {
+      if (settings.flyCameraEnabled) {
+        settings.flyCameraZoom = Math.max(0.2, Math.min(4,
+          (Number(settings.flyCameraZoom) || 1) * Math.exp(-event.deltaY * 0.001)));
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (!freecam.enabled) return;
       freecam.zoom = Math.max(0.5, Math.min(2.1, freecam.zoom * Math.exp(-event.deltaY * 0.001)));
       applyFreecamTransform();
       event.preventDefault();
     }, { capture: true, passive: false });
 
+    // Draw collision/debug bounds in a transparent layer above the game canvas.
+    const hitboxCanvas = document.createElement("canvas");
+    hitboxCanvas.id = "stickman-hitbox-debug";
+    hitboxCanvas.style.cssText = "position:fixed;z-index:2147483645;pointer-events:none;display:none;";
+    document.body.appendChild(hitboxCanvas);
+    const hitboxContext = hitboxCanvas.getContext("2d");
+    settings.drawHitboxes = function(scene) {
+      const gameCanvas = getGameCanvas();
+      if (!settings.hitboxDebug || !gameCanvas || !scene || !scene.container) {
+        hitboxCanvas.style.display = "none";
+        return;
+      }
+      const rect = gameCanvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      hitboxCanvas.style.display = "block";
+      hitboxCanvas.style.left = rect.left + "px";
+      hitboxCanvas.style.top = rect.top + "px";
+      hitboxCanvas.style.width = rect.width + "px";
+      hitboxCanvas.style.height = rect.height + "px";
+      const width = Math.max(1, Math.round(rect.width * dpr));
+      const height = Math.max(1, Math.round(rect.height * dpr));
+      if (hitboxCanvas.width !== width || hitboxCanvas.height !== height) {
+        hitboxCanvas.width = width;
+        hitboxCanvas.height = height;
+      }
+      const ctx = hitboxContext;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "rgba(255,70,70,.95)";
+      ctx.fillStyle = "rgba(255,70,70,.9)";
+
+      function drawTree(object) {
+        if (!object || object.visible === false) return;
+        if (object !== scene.container && typeof object.getBounds === "function") {
+          try {
+            const bounds = object.getBounds();
+            if (bounds && Number.isFinite(bounds.x) && Number.isFinite(bounds.y) &&
+                Number.isFinite(bounds.width) && Number.isFinite(bounds.height)) {
+              ctx.strokeRect(bounds.x - rect.left, bounds.y - rect.top,
+                bounds.width, bounds.height);
+            }
+          } catch (_) {}
+        }
+        if (object.children) object.children.forEach(drawTree);
+      }
+      if (scene.container.children) scene.container.children.forEach(drawTree);
+
+      // The game fails the run beyond x < 0 and y > 1.15 world units.
+      const bounds = scene.container.getLocalBounds();
+      const matrix = scene.container.worldTransform;
+      const toScreen = (x, y) => ({
+        x: matrix.a * x + matrix.c * y + matrix.tx - rect.left,
+        y: matrix.b * x + matrix.d * y + matrix.ty - rect.top
+      });
+      const left = bounds.x - 0.5;
+      const right = bounds.x + bounds.width + 0.5;
+      const top = bounds.y - 0.5;
+      const bottom = bounds.y + bounds.height + 0.5;
+      const xTop = toScreen(0, top), xBottom = toScreen(0, bottom);
+      const yLeft = toScreen(left, 1.15), yRight = toScreen(right, 1.15);
+      ctx.save();
+      ctx.strokeStyle = "rgba(70,220,255,.95)";
+      ctx.fillStyle = "rgba(70,220,255,.95)";
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(xTop.x, xTop.y); ctx.lineTo(xBottom.x, xBottom.y);
+      ctx.moveTo(yLeft.x, yLeft.y); ctx.lineTo(yRight.x, yRight.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = "11px Arial";
+      ctx.fillText("X < 0", xTop.x + 4, xTop.y + 12);
+      ctx.fillText("Y > 1.15", yLeft.x + 4, yLeft.y - 4);
+      ctx.restore();
+    };
+    settings.clearHitboxes = function() {
+      hitboxCanvas.style.display = "none";
+      hitboxContext.clearRect(0, 0, hitboxCanvas.width, hitboxCanvas.height);
+    };
+
     function isTypingTarget(target) {
       return target && (target.isContentEditable ||
         /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName));
     }
 
+    const flyCameraKeys = new Set();
+    let flyCameraFrame = 0;
+    let flyCameraLastTime = 0;
+
+    function setFlyCameraEnabled(enabled) {
+      settings.flyCameraEnabled = Boolean(enabled);
+      const checkbox = document.getElementById("stickman-fly-camera-checkbox");
+      if (checkbox) checkbox.checked = settings.flyCameraEnabled;
+      if (settings.flyCameraEnabled) {
+        settings.flyCameraMoveX = 0;
+        settings.flyCameraMoveY = 0;
+        if (!flyCameraFrame) flyCameraFrame = requestAnimationFrame(flyCameraLoop);
+      } else {
+        flyCameraKeys.clear();
+        settings.flyCameraMoveX = 0;
+        settings.flyCameraMoveY = 0;
+        flyCameraLastTime = 0;
+        if (flyCameraFrame) cancelAnimationFrame(flyCameraFrame);
+        flyCameraFrame = 0;
+      }
+    }
+
+    function flyCameraLoop(timestamp) {
+      if (!settings.flyCameraEnabled) {
+        flyCameraFrame = 0;
+        return;
+      }
+      const dt = flyCameraLastTime ? Math.min((timestamp - flyCameraLastTime) / 1000, 0.05) : 0;
+      flyCameraLastTime = timestamp;
+      const speed = flyCameraKeys.has("shift") ? 3.5 : 1.25;
+      settings.flyCameraMoveX = ((flyCameraKeys.has("a") ? 1 : 0) -
+        (flyCameraKeys.has("d") ? 1 : 0)) * speed;
+      settings.flyCameraMoveY = ((flyCameraKeys.has("w") ? 1 : 0) -
+        (flyCameraKeys.has("s") ? 1 : 0)) * speed;
+      flyCameraFrame = requestAnimationFrame(flyCameraLoop);
+    }
+
     document.addEventListener("keydown", event => {
+      if (event.code === "F4") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setFlyCameraEnabled(!settings.flyCameraEnabled);
+        return;
+      }
       if (event.code === "F3") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -427,8 +563,15 @@
         if (checkbox) checkbox.checked = freecam.enabled;
         return;
       }
-      if (!freecam.enabled || isTypingTarget(event.target)) return;
+      if (isTypingTarget(event.target)) return;
       const key = event.key.toLowerCase();
+      if (settings.flyCameraEnabled && ["w", "a", "s", "d", "shift"].includes(key)) {
+        flyCameraKeys.add(key);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (!freecam.enabled) return;
       if (["w", "a", "s", "d", "q", "e", "shift"].includes(key)) {
         freecam.keys.add(key);
         event.preventDefault();
@@ -438,6 +581,11 @@
 
     document.addEventListener("keyup", event => {
       const key = event.key.toLowerCase();
+      if (flyCameraKeys.has(key)) {
+        flyCameraKeys.delete(key);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
       if (freecam.keys.has(key)) {
         freecam.keys.delete(key);
         event.preventDefault();
@@ -470,6 +618,10 @@
     addOption("Disable out-of-bounds fail reset (R to respawn)", "noFail");
     addOption("3D freecam (orbit the game viewport)", "freecamEnabled", setFreecamEnabled);
     addOption("Camera explicitly tracks the stickman", "trackStickmanCamera");
+    addOption("Hitbox debug view (all objects + out-of-bounds limits)", "hitboxDebug");
+    addOption("Fly camera (F4, WASD, Shift, mouse wheel)", "flyCameraEnabled", setFlyCameraEnabled);
+    const flyCameraInput = panel.querySelectorAll('input[type="checkbox"]')[panel.querySelectorAll('input[type="checkbox"]').length - 1];
+    if (flyCameraInput) flyCameraInput.id = "stickman-fly-camera-checkbox";
     addOption("Show the entire map (fixed wide view)", "showWholeMap");
     const wholeMapInput = panel.querySelectorAll('input[type="checkbox"]')[panel.querySelectorAll('input[type="checkbox"]').length - 1];
     if (wholeMapInput) wholeMapInput.id = "stickman-show-whole-map-checkbox";
@@ -505,6 +657,7 @@
     addRange("Gravity strength", "gravityMultiplier", 0, 2.5, 0.05, value => value.toFixed(2) + "x");
     addRange("Bouncer strength", "bounceMultiplier", 0, 3, 0.05, value => value.toFixed(2) + "x");
     addRange("Release launch boost", "releaseBoost", 1, 5, 0.1, value => value.toFixed(1) + "x");
+    addRange("Camera smoothing", "cameraSmoothing", 0, 20, 1, value => value.toFixed(0) + " / 20");
 
     const resetCamera = document.createElement("button");
     resetCamera.id = "stickman-freecam-reset";
@@ -525,8 +678,8 @@
     const hint = document.createElement("p");
     hint.className = "hint";
     hint.textContent = touchControlsAvailable
-      ? "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. Freecam: drag to orbit, pinch to zoom, and use two fingers to pan. Tap the freecam checkbox to toggle it."
-      : "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. Freecam: right-drag to orbit, wheel to zoom, WASD to pan, Q/E to roll. F2 opens this menu; F3 toggles freecam.";
+      ? "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. 3D freecam: drag to orbit, pinch to zoom, two fingers to pan. Fly camera is controlled with its MODS checkbox."
+      : "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. 3D freecam: F3, right-drag to orbit, wheel to zoom. Fly camera: F4, WASD to move, Shift to move faster, wheel to zoom. F2 opens this menu.";
     panel.appendChild(hint);
 
     function setOpen(open) {
