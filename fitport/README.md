@@ -14,7 +14,7 @@ A stripped-down native swinging-platformer for the Samsung Galaxy Fit3. This is 
 - No alternate skins, cosmetic shop, cosmetic unlocks, music or sound effects.
 - Saves only the highest unlocked level. Writes happen on level progression, not every frame.
 
-The scene uses native LVGL objects and `lv_img` descriptors. Six Classic character poses (spawn, three swing poses, ball and victory), the large bumper, and finish artwork are extracted from their original atlases, trimmed, resized to watch-scale canvases and converted to RGB565 `TRUE_COLOR_ALPHA` images. The high-resolution atlases and unused skins are not bundled. The fixed-point physics uses a compact sine table and integer square root, avoiding libm and floating-point helper routines. Hook nodes are free-floating anchors; only the active player-to-anchor rope is drawn.
+The scene uses native LVGL objects and `lv_img` descriptors. Six Classic character poses (spawn, three swing poses, ball and victory), the large bumper, and finish artwork are extracted from their original atlases, trimmed, resized to watch-scale canvases and converted to `INDEXED_4BIT` images with an explicit transparent palette entry. The high-resolution atlases and unused skins are not bundled. The fixed-point physics uses a compact sine table and integer square root, avoiding libm and floating-point helper routines. Hook nodes are free-floating anchors; only the active player-to-anchor rope is drawn.
 
 ## Build on GitHub, download on Windows
 
