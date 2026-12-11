@@ -1,5 +1,9 @@
 name: Build Fit3 app
 
+concurrency:
+  group: fit3-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   workflow_dispatch:
   push:
@@ -38,6 +42,9 @@ jobs:
         with:
           repository: yksen/fit3-toolkit
           path: fit3-toolkit
+
+      - name: Prepare compact LVGL sprites
+        run: python fitport/prepare_assets.py --output fitport/generated_assets.h
 
       - name: Build F3X package
         run: |
