@@ -17,6 +17,7 @@
     bounceMultiplier: 1,
     releaseBoost: 1,
     noFail: false,
+    freecamEnabled: false,
     currentSpeedMph: 0,
     updateSpeed(gameUnitsPerSecond) {
       const value = Number.isFinite(gameUnitsPerSecond) ? Math.max(0, gameUnitsPerSecond) : 0;
@@ -114,6 +115,44 @@
         margin: 12px 0 0; color: #aaa;
         font-size: 11px; line-height: 1.4;
       }
+      #stickman-freecam-help {
+        position: fixed;
+        z-index: 2147483646;
+        right: 14px;
+        bottom: 14px;
+        max-width: 330px;
+        box-sizing: border-box;
+        padding: 9px 12px;
+        border: 1px solid rgba(255,255,255,.3);
+        border-radius: 6px;
+        background: rgba(18,18,18,.9);
+        color: #fff;
+        font: 12px/1.5 Arial, sans-serif;
+        pointer-events: none;
+      }
+      #stickman-freecam-reset {
+        display: block;
+        width: 100%;
+        margin-top: 10px;
+        padding: 8px;
+        border: 1px solid #666;
+        border-radius: 4px;
+        background: #292929;
+        color: #fff;
+        font: inherit;
+        cursor: pointer;
+      }
+      body.stickman-freecam canvas {
+        position: fixed !important;
+        top: 0 !important;
+        left: 0 !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        transform-origin: 50% 50%;
+        transform-style: preserve-3d;
+        backface-visibility: hidden;
+        will-change: transform;
+      }
     `;
     document.head.appendChild(style);
 
@@ -133,7 +172,156 @@
     heading.textContent = "Stickman Hook Mods";
     panel.appendChild(heading);
 
-    function addOption(labelText, settingName) {
+    const freecam = {
+      enabled: false,
+      yaw: -16,
+      pitch: 12,
+      roll: 0,
+      zoom: 1.06,
+      x: 0,
+      y: 0,
+      dragging: false,
+      lastTime: 0,
+      keys: new Set(),
+      frame: 0
+    };
+    let freecamHelp = null;
+
+    function getGameCanvas() {
+      return document.querySelector("canvas");
+    }
+
+    function applyFreecamTransform() {
+      const canvas = getGameCanvas();
+      if (!canvas || !freecam.enabled) return;
+      canvas.style.transform =
+        "perspective(1100px) translate3d(" + freecam.x.toFixed(1) + "px," +
+        freecam.y.toFixed(1) + "px,0) rotateX(" + freecam.pitch.toFixed(2) +
+        "deg) rotateY(" + freecam.yaw.toFixed(2) + "deg) rotateZ(" +
+        freecam.roll.toFixed(2) + "deg) scale(" + freecam.zoom.toFixed(3) + ")";
+    }
+
+    function resetFreecam() {
+      freecam.yaw = -16;
+      freecam.pitch = 12;
+      freecam.roll = 0;
+      freecam.zoom = 1.06;
+      freecam.x = 0;
+      freecam.y = 0;
+      applyFreecamTransform();
+    }
+
+    function setFreecamEnabled(enabled) {
+      freecam.enabled = Boolean(enabled);
+      settings.freecamEnabled = freecam.enabled;
+      document.body.classList.toggle("stickman-freecam", freecam.enabled);
+
+      if (freecam.enabled) {
+        if (freecamHelp) freecamHelp.hidden = false;
+        applyFreecamTransform();
+        if (!freecam.frame) freecam.frame = requestAnimationFrame(freecamLoop);
+      } else {
+        freecam.dragging = false;
+        freecam.keys.clear();
+        const canvas = getGameCanvas();
+        if (canvas) canvas.style.removeProperty("transform");
+        if (freecamHelp) freecamHelp.hidden = true;
+        if (freecam.frame) cancelAnimationFrame(freecam.frame);
+        freecam.frame = 0;
+        freecam.lastTime = 0;
+      }
+    }
+
+    function freecamLoop(timestamp) {
+      if (!freecam.enabled) {
+        freecam.frame = 0;
+        return;
+      }
+      const dt = freecam.lastTime ? Math.min((timestamp - freecam.lastTime) / 1000, 0.05) : 0;
+      freecam.lastTime = timestamp;
+      const speed = freecam.keys.has("shift") ? 900 : 420;
+      const distance = speed * dt;
+      let changed = false;
+
+      if (freecam.keys.has("w")) { freecam.y += distance; changed = true; }
+      if (freecam.keys.has("s")) { freecam.y -= distance; changed = true; }
+      if (freecam.keys.has("a")) { freecam.x += distance; changed = true; }
+      if (freecam.keys.has("d")) { freecam.x -= distance; changed = true; }
+      if (freecam.keys.has("q")) { freecam.roll -= 55 * dt; changed = true; }
+      if (freecam.keys.has("e")) { freecam.roll += 55 * dt; changed = true; }
+
+      if (changed) applyFreecamTransform();
+      freecam.frame = requestAnimationFrame(freecamLoop);
+    }
+
+    const canvasWatcher = new MutationObserver(() => {
+      if (freecam.enabled && getGameCanvas()) applyFreecamTransform();
+    });
+    canvasWatcher.observe(document.documentElement, { childList: true, subtree: true });
+
+    document.addEventListener("pointerdown", event => {
+      if (!freecam.enabled || event.button !== 2) return;
+      freecam.dragging = true;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+
+    document.addEventListener("pointermove", event => {
+      if (!freecam.enabled || !freecam.dragging) return;
+      freecam.yaw += event.movementX * 0.24;
+      freecam.pitch = Math.max(-65, Math.min(65, freecam.pitch - event.movementY * 0.24));
+      applyFreecamTransform();
+      event.preventDefault();
+    }, true);
+
+    document.addEventListener("pointerup", event => {
+      if (event.button === 2) freecam.dragging = false;
+    }, true);
+
+    document.addEventListener("contextmenu", event => {
+      if (freecam.enabled) event.preventDefault();
+    }, true);
+
+    document.addEventListener("wheel", event => {
+      if (!freecam.enabled) return;
+      freecam.zoom = Math.max(0.5, Math.min(2.1, freecam.zoom * Math.exp(-event.deltaY * 0.001)));
+      applyFreecamTransform();
+      event.preventDefault();
+    }, { capture: true, passive: false });
+
+    function isTypingTarget(target) {
+      return target && (target.isContentEditable ||
+        /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName));
+    }
+
+    document.addEventListener("keydown", event => {
+      if (event.code === "F3") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setFreecamEnabled(!freecam.enabled);
+        const checkbox = document.getElementById("stickman-freecam-checkbox");
+        if (checkbox) checkbox.checked = freecam.enabled;
+        return;
+      }
+      if (!freecam.enabled || isTypingTarget(event.target)) return;
+      const key = event.key.toLowerCase();
+      if (["w", "a", "s", "d", "q", "e", "shift"].includes(key)) {
+        freecam.keys.add(key);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
+
+    document.addEventListener("keyup", event => {
+      const key = event.key.toLowerCase();
+      if (freecam.keys.has(key)) {
+        freecam.keys.delete(key);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
+
+    function addOption(labelText, settingName, onChange) {
       const label = document.createElement("label");
       const input = document.createElement("input");
       const text = document.createElement("span");
@@ -141,9 +329,11 @@
       input.type = "checkbox";
       input.checked = Boolean(settings[settingName]);
       text.textContent = labelText;
+      if (settingName === "freecamEnabled") input.id = "stickman-freecam-checkbox";
 
       input.addEventListener("change", () => {
         settings[settingName] = input.checked;
+        if (onChange) onChange(input.checked);
       });
 
       label.append(input, text);
@@ -154,6 +344,7 @@
     addOption("Trace hooked circle path", "traceHookPath");
     addOption("Unlock all character skins", "unlockAllSkins");
     addOption("Disable out-of-bounds fail reset (R to respawn)", "noFail");
+    addOption("3D freecam (orbit the game viewport)", "freecamEnabled", setFreecamEnabled);
 
     function addRange(labelText, settingName, min, max, step, format) {
       const group = document.createElement("div");
@@ -187,9 +378,22 @@
     addRange("Bouncer strength", "bounceMultiplier", 0, 3, 0.05, value => value.toFixed(2) + "x");
     addRange("Release launch boost", "releaseBoost", 1, 5, 0.1, value => value.toFixed(1) + "x");
 
+    const resetCamera = document.createElement("button");
+    resetCamera.id = "stickman-freecam-reset";
+    resetCamera.type = "button";
+    resetCamera.textContent = "Reset freecam view";
+    resetCamera.addEventListener("click", resetFreecam);
+    panel.appendChild(resetCamera);
+
+    freecamHelp = document.createElement("output");
+    freecamHelp.id = "stickman-freecam-help";
+    freecamHelp.hidden = true;
+    freecamHelp.textContent = "3D FREECAM  |  Right-drag: orbit  |  Wheel: zoom  |  WASD: pan  |  Q/E: roll  |  F3: toggle";
+    document.body.appendChild(freecamHelp);
+
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. Press F2 to toggle this menu.";
+    hint.textContent = "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. Freecam: right-drag to orbit, wheel to zoom, WASD to pan, Q/E to roll. F2 opens this menu; F3 toggles freecam.";
     panel.appendChild(hint);
 
     function setOpen(open) {
