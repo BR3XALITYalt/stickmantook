@@ -173,7 +173,8 @@ def run():
         theta, omega, x_q8, y_q8 = swing_substeps(radius, theta, omega, 50)
         dist = ((x_q8 / 256) ** 2 + (y_q8 / 256) ** 2) ** 0.5
         assert abs(dist - radius) < 1.1
-        assert -120000 < omega < 120000
+        omega_limit = (800 * 10430) // radius
+        assert abs(omega) <= omega_limit
 
     print("PASS: hook marker and rope use the same world-to-screen transform")
     print("PASS: swept bumper collision catches fast horizontal crossings")
