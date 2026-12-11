@@ -56,6 +56,7 @@ def encode_indexed4(image: Image.Image) -> bytes:
     rgb = Image.fromarray(rgb_pixels, "RGB")
     quantized = rgb.quantize(colors=15, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     palette = quantized.getpalette()[:45]
+    palette.extend([0] * (45 - len(palette)))
     palette_bytes = bytearray(64)
     for index in range(15):
         r, g, b = palette[index * 3:index * 3 + 3]
@@ -192,9 +193,9 @@ def main(output: Path) -> None:
     for name, module_id in WEBPACK_ASSET_MODULES.items():
         original = _load_bundle_image(bundle, module_id)
         if name == "BACKGROUND":
-            image = ImageOps.fit(original, (80, 112), method=Image.Resampling.LANCZOS)
+            image = ImageOps.fit(original, (64, 96), method=Image.Resampling.LANCZOS)
         elif name == "FINISH_LINE":
-            image = ImageOps.fit(original, (8, 128), method=Image.Resampling.LANCZOS)
+            image = ImageOps.fit(original, (4, 96), method=Image.Resampling.LANCZOS)
         else:
             image = fit_canvas(original, 28, 28, margin=0)
         images.append((f"HOOKRUN_{name}", image))
