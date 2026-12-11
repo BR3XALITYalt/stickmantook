@@ -1,0 +1,56 @@
+name: Build Fit3 app
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "fitport/**"
+      - ".github/workflows/fit3-build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out game repository
+        uses: actions/checkout@v4
+
+      - name: Install ARM embedded compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python build dependencies
+        run: python -m pip install --upgrade numpy pillow
+
+      - name: Check fixed-point physics
+        run: python fitport/physics_smoke.py
+
+      - name: Check out Fit3 Toolkit
+        uses: actions/checkout@v4
+        with:
+          repository: yksen/fit3-toolkit
+          path: fit3-toolkit
+
+      - name: Build F3X package
+        run: |
+          python -I fit3-toolkit/src/f3x/build_f3x.py fitport/stickman_hook.c fitport/hookrun.f3x --name "Hook Run" --icon-kind hub
+
+      - name: Validate F3X package
+        run: |
+          python -I fit3-toolkit/src/f3x/build_f3x.py --check fitport/hookrun.f3x
+
+      - name: Upload installable app
+        uses: actions/upload-artifact@v4
+        with:
+          name: hookrun-f3x
+          path: fitport/hookrun.f3x
+          if-no-files-found: error
+          retention-days: 30
