@@ -32,7 +32,10 @@ typedef short i16;
 #define PHASE_FAILED 2
 
 typedef struct { i16 x, y; } HookPoint;
-typedef struct { i16 x, y, w, h, rotation, bounce_q8, bounce_angle; } BumperSpec;
+typedef struct __attribute__((packed)) {
+    i16 x, y;
+    u8 w, h, rotation, bounce, bounce_angle;
+} BumperSpec;
 typedef struct {
     i16 spawn_x, spawn_y, finish_x;
     u16 hook_offset, bumper_offset;
@@ -142,7 +145,7 @@ static i32 clamp_i32(i32 v, i32 lo, i32 hi) {
     return v;
 }
 static i32 bumper_angle_index(const BumperSpec *p) {
-    return ((i32)p->rotation * 256 / 3600) & 255;
+    return p->rotation;
 }
 static void world_to_bumper(const BumperSpec *p, i32 x, i32 y, i32 *lx, i32 *ly) {
     i32 a = bumper_angle_index(p), sn = sin_q15(a), cs = cos_q15(a);
@@ -431,11 +434,11 @@ static void check_platforms(HookRun *s) {
         local_vy = -mul_q15(s->vx, sn) + mul_q15(s->vy, cs);
         velocity = use_y ? local_vy : local_vx;
 
-        if (p->bounce_q8 < 0) {
-            magnitude = mul_div_i32(-p->bounce_q8, SCREEN_H, 256);
+        if (p->bounce & 0x80u) {
+            magnitude = mul_div_i32(p->bounce & 0x7fu, SCREEN_H, 32);
             velocity = velocity > 0 ? -magnitude : magnitude;
         } else {
-            i32 bounce = p->bounce_q8 ? p->bounce_q8 : 307;
+            i32 bounce = p->bounce ? ((i32)p->bounce << 3) : 307;
             velocity = -(velocity * bounce) / 256;
         }
         magnitude = clamp_i32(abs_i32(velocity), minimum, maximum);
@@ -445,10 +448,10 @@ static void check_platforms(HookRun *s) {
 
         s->vx = mul_q15(local_vx, cs) - mul_q15(local_vy, sn);
         s->vy = mul_q15(local_vx, sn) + mul_q15(local_vy, cs);
-        if (p->bounce_angle != -32768) {
+        if (p->bounce_angle != 255) {
             i32 speed = (i32)isqrt_u32((u32)((s->vx / 16) * (s->vx / 16) +
                                                (s->vy / 16) * (s->vy / 16))) * 16;
-            i32 target = ((i32)p->bounce_angle * 256 / 3600) & 255;
+            i32 target = p->bounce_angle;
             s->vx = mul_q15(speed, cos_q15(target));
             s->vy = mul_q15(speed, sin_q15(target));
         }
@@ -477,12 +480,12 @@ static void check_swing_bumpers(HookRun *s) {
         radius_px = s->rope_radius_q8 >> 8;
         incoming = s->omega_q8;
         s->theta_q8 -= incoming / 60;
-        if (p->bounce_q8 < 0 && s->rope_radius_q8 > 0) {
-            i32 force_q8 = -p->bounce_q8 * SCREEN_H;
+        if ((p->bounce & 0x80u) && s->rope_radius_q8 > 0) {
+            i32 force_q8 = (i32)(p->bounce & 0x7fu) * SCREEN_H * 8;
             i32 speed = mul_div_i32(force_q8, 10430, s->rope_radius_q8);
             s->omega_q8 = incoming > 0 ? -speed : speed;
         } else {
-            i32 bounce = p->bounce_q8 ? p->bounce_q8 : 307;
+            i32 bounce = p->bounce ? ((i32)p->bounce << 3) : 307;
             s->omega_q8 = -(incoming * bounce) / 256;
         }
         if (radius_px < 1) radius_px = 1;
@@ -572,7 +575,7 @@ static void render_world(HookRun *s, i32 dt) {
         if (p->x + extent < camera || p->x - extent > camera + SCREEN_W) continue;
         show_image(s->platforms[visible], p->x - camera - 40, p->y - 10);
         HOOKRUN_IMG_SET_PIVOT(s->platforms[visible], 40, 10);
-        HOOKRUN_IMG_SET_ANGLE(s->platforms[visible], positive_angle_deci(p->rotation));
+        HOOKRUN_IMG_SET_ANGLE(s->platforms[visible], ((i32)p->rotation * 3600) / 256);
         visible++;
     }
     for (i = visible; i < MAX_PLATFORM_SPRITES; i++) hide_box(s->platforms[i]);
