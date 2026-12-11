@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  * Hook Run: a compact native swinging-platformer for Samsung Galaxy Fit3.
- * Geometry is made from LVGL objects; no sprite sheets, skins or audio.
+ * Native LVGL scene with compact indexed-4 bitmap sprites and fixed-point physics.
  */
 #include "ui.h"
 #include "generated_assets.h"
@@ -415,7 +415,11 @@ static void field_touch(lv_event_t *e) {
     if (code == EV_PRESSED) {
         if (s->phase == PHASE_WON) start_next_level(s);
         else if (s->phase == PHASE_FAILED) reset_level(s);
-        else if (s->phase == PHASE_PLAY) s->held = 1;
+        else if (s->phase == PHASE_PLAY) {
+            s->held = 1;
+            /* Attach on the press event, not one timer tick later. */
+            if (s->hook_index < 0) try_attach(s);
+        }
     } else if (code == EV_RELEASED || code == 3) {
         s->held = 0;
         if (s->hook_index >= 0) release_hook(s);
