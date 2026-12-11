@@ -6,7 +6,7 @@
 #include "generated_assets.h"
 typedef short i16;
 
-#define MAX_HOOK_SPRITES 16
+#define MAX_HOOK_SPRITES 25
 #define MAX_PLATFORM_SPRITES 40
 #define ROPE_MAX_LENGTH 1536
 #define SAVE_PATH "/user/hookrun.sav"
