@@ -339,25 +339,25 @@ static void draw_segment(lv_obj_t *dots[LIMB_DOTS], i32 ax, i32 ay, i32 bx, i32 
 static void render_world(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 player_x = s->x >> 8, player_y = s->y >> 8;
+    /* A negative initial camera centres the starting player without clipping the course. */
     i32 camera = player_x - CAMERA_ANCHOR;
     i32 max_camera = level->goal_x - 165;
     i32 screen_x, i;
-    if (camera < 0) camera = 0;
-    if (max_camera < 0) max_camera = 0;
+    if (max_camera < -CAMERA_ANCHOR) max_camera = -CAMERA_ANCHOR;
     if (camera > max_camera) camera = max_camera;
     s->camera_x = camera;
-    screen_x = player_x - camera + CAMERA_ANCHOR;
+    screen_x = player_x - camera;
 
     for (i = 0; i < MAX_PLATFORMS; i++) {
         if (i < level->platform_count) {
             const RectSpec *p = &level->platforms[i];
-            show_box(s->platforms[i], p->x - camera + CAMERA_ANCHOR, p->y, p->w, p->h);
+            show_box(s->platforms[i], p->x - camera, p->y, p->w, p->h);
         } else hide_box(s->platforms[i]);
     }
     for (i = 0; i < MAX_HAZARDS; i++) {
         if (i < level->hazard_count) {
             const RectSpec *h = &level->hazards[i];
-            show_box(s->hazards[i], h->x - camera + CAMERA_ANCHOR, h->y, h->w, h->h);
+            show_box(s->hazards[i], h->x - camera, h->y, h->w, h->h);
         } else hide_box(s->hazards[i]);
     }
     for (i = 0; i < MAX_HOOKS; i++) {
@@ -366,7 +366,7 @@ static void render_world(HookRun *s) {
             show_box(s->hooks[i], h->x - camera + CAMERA_ANCHOR - 5, h->y - 5, 10, 10);
         } else hide_box(s->hooks[i]);
     }
-    show_box(s->goal_pole, level->goal_x - camera + CAMERA_ANCHOR - 2, level->goal_y - 32, 4, 64);
+    show_box(s->goal_pole, level->goal_x - camera - 2, level->goal_y - 32, 4, 64);
     show_box(s->goal_bar, level->goal_x - camera + CAMERA_ANCHOR - 11, level->goal_y - 32, 22, 4);
 
     if (s->hook_index >= 0) {
@@ -376,7 +376,7 @@ static void render_world(HookRun *s) {
             i32 part = i + 1;
             i32 wx = hx + (s->x - hx) * part / (ROPE_DOTS + 1);
             i32 wy = hy + (s->y - hy) * part / (ROPE_DOTS + 1);
-            show_box(s->rope[i], (wx >> 8) - camera + CAMERA_ANCHOR - 1, (wy >> 8) - 1, 3, 3);
+            show_box(s->rope[i], (wx >> 8) - camera - 1, (wy >> 8) - 1, 3, 3);
         }
     } else {
         for (i = 0; i < ROPE_DOTS; i++) hide_box(s->rope[i]);
