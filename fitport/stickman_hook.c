@@ -19,6 +19,12 @@ typedef short i16;
 #define PLAYER_HALF_HEIGHT 20
 #define FAIL_RESTART_MS 850
 #define EV_RELEASED 8
+#define POSE_SPAWN 0
+#define POSE_HOOKED0 1
+#define POSE_HOOKED1 2
+#define POSE_HOOKED2 3
+#define POSE_BALL 4
+#define POSE_VICTORY 5
 #define CAMERA_ANCHOR 85
 #define TIMER_PERIOD 33
 #define PHASE_PLAY 0
@@ -53,7 +59,7 @@ typedef struct {
     i32 theta_q8, omega_q8, rope_radius;
     i32 camera_x, last_tick, level, hook_index;
     u32 failed_at;
-    u8 held, phase, unlocked, shown_phase;
+    u8 held, phase, unlocked, shown_phase, player_pose;
 } HookRun;
 
 /* Six deliberately small, hand-authored courses. Coordinates are watch pixels. */
@@ -150,6 +156,18 @@ static void show_image(lv_obj_t *o, i32 x, i32 y) {
     lv_obj_clear_flag(o, FL_HIDDEN);
     lv_obj_set_pos(o, x, y);
 }
+static void set_player_pose(HookRun *s, u8 pose) {
+    const Icon *image = &HOOKRUN_PLAYER_SPAWN_IMAGE;
+    if (pose == POSE_HOOKED0) image = &HOOKRUN_PLAYER_HOOKED0_IMAGE;
+    else if (pose == POSE_HOOKED1) image = &HOOKRUN_PLAYER_HOOKED1_IMAGE;
+    else if (pose == POSE_HOOKED2) image = &HOOKRUN_PLAYER_HOOKED2_IMAGE;
+    else if (pose == POSE_BALL) image = &HOOKRUN_PLAYER_BALL_IMAGE;
+    else if (pose == POSE_VICTORY) image = &HOOKRUN_PLAYER_VICTORY_IMAGE;
+    if (s->player_pose != pose) {
+        s->player_pose = pose;
+        lv_img_set_src(s->player_sprite, image);
+    }
+}
 
 static void render_level_label(HookRun *s) {
     char b[TXT_MAX];
@@ -201,6 +219,8 @@ static void reset_level(HookRun *s) {
     s->theta_q8 = 0; s->omega_q8 = 0; s->rope_radius = 0;
     s->camera_x = 0; s->hook_index = -1;
     s->held = 0; s->phase = PHASE_PLAY;
+    s->speed_mul_q8 = 256;
+    set_player_pose(s, POSE_SPAWN);
     render_level_label(s);
     render_status(s);
 }
@@ -219,6 +239,7 @@ static void start_next_level(HookRun *s) {
 static void mark_won(HookRun *s) {
     s->phase = PHASE_WON;
     s->held = 0; s->hook_index = -1; s->omega_q8 = 0;
+    set_player_pose(s, POSE_VICTORY);
     if (s->unlocked < s->level + 2) {
         s->unlocked = (u8)(s->level + 2);
         if (s->unlocked > LEVEL_COUNT) s->unlocked = LEVEL_COUNT;
@@ -229,6 +250,7 @@ static void mark_won(HookRun *s) {
 static void mark_failed(HookRun *s) {
     s->phase = PHASE_FAILED;
     s->failed_at = lv_tick_get();
+    set_player_pose(s, POSE_BALL);
     s->held = 0; s->hook_index = -1; s->omega_q8 = 0;
     render_status(s);
 }
@@ -259,7 +281,9 @@ static void try_attach(HookRun *s) {
             i32 sn = sin_q15(best_angle), cs = cos_q15(best_angle);
             i32 vx = s->vx / 256, vy = s->vy / 256;
             i32 tangent = vx * cs - vy * sn;
-            s->omega_q8 = clamp_swing_omega(tangent * 41 / (128 * best_distance), best_distance);
+            /* theta uses 65536 units per turn: 10430 units per radian. */
+            s->omega_q8 = clamp_swing_omega(tangent * 10430 / best_distance, best_distance);
+            s->omega_q8 = s->omega_q8 * 1075 / 1000;
         }
     }
     s->hook_index = best_index;
@@ -272,16 +296,16 @@ static void release_hook(HookRun *s) {
         i32 angle = (s->theta_q8 >> 8) & 255;
         i32 sn = sin_q15(angle), cs = cos_q15(angle);
         i32 product = s->rope_radius * s->omega_q8;
-        i32 quotient = product / 256000, remainder = product % 256000;
-        i32 tangent_speed_q8 = quotient * 6283 + remainder * 6283 / 256000;
+        i32 quotient = product / 10430, remainder = product % 10430;
+        i32 tangent_speed_q8 = quotient * 256 + remainder * 256 / 10430;
         s->vx = mul_q15(tangent_speed_q8, cs);
         s->vy = mul_q15(-tangent_speed_q8, sn);
     }
-    /* Each clean release compounds the launch multiplier, capped at 3x. */
-    s->speed_mul_q8 = s->speed_mul_q8 * 5 / 4;
-    if (s->speed_mul_q8 > 768) s->speed_mul_q8 = 768;
-    s->vx = s->vx * s->speed_mul_q8 / 256;
-    s->vy = s->vy * s->speed_mul_q8 / 256;
+    /* Match the original game's fixed 1.2x unhook boost. */
+    s->speed_mul_q8 = 307;
+    s->vx = s->vx * 6 / 5;
+    s->vy = s->vy * 6 / 5;
+    set_player_pose(s, POSE_BALL);
     s->vx = clamp_i32(s->vx, -1100 * 256, 1100 * 256);
     s->vy = clamp_i32(s->vy, -1100 * 256, 1100 * 256);
     s->hook_index = -1;
@@ -310,8 +334,7 @@ static void check_platforms(HookRun *s, i32 old_x, i32 old_y) {
                 /* Original bumper behavior reflects the normal velocity,
                  * boosts it by about 1.2x, and enforces a minimum rebound. */
                 s->vy = -clamp_i32(impact * 6 / 5, 100 * 256, 950 * 256);
-                s->speed_mul_q8 = s->speed_mul_q8 * 5 / 4;
-                if (s->speed_mul_q8 > 768) s->speed_mul_q8 = 768;
+                s->speed_mul_q8 = 307;
                 return;
             }
         }
@@ -353,10 +376,15 @@ static void simulate(HookRun *s, i32 dt) {
         }
         {
             i32 angle = (s->theta_q8 >> 8) & 255;
+            i32 signed_angle = angle > 127 ? angle - 256 : angle;
             i32 sn = sin_q15(angle);
             i32 cs = cos_q15(angle);
             s->x = ((i32)h->x << 8) + ((radius << 8) * sn) / 32768;
             s->y = ((i32)h->y << 8) + ((radius << 8) * cs) / 32768;
+            if (abs_i32(s->omega_q8) < 5215) set_player_pose(s, POSE_HOOKED0);
+            else if ((signed_angle < 0 && s->omega_q8 < 0) ||
+                     (signed_angle > 0 && s->omega_q8 > 0)) set_player_pose(s, POSE_HOOKED1);
+            else set_player_pose(s, POSE_HOOKED2);
         }
     } else {
         i32 old_x = s->x, old_y = s->y;
@@ -500,8 +528,9 @@ static void *hook_create(lv_obj_t *root) {
     lv_img_set_src(s->goal_sprite, &HOOKRUN_FINISH_IMAGE);
     lv_obj_clear_flag(s->goal_sprite, FL_CLICKABLE);
     s->player_sprite = lv_img_create(root);
-    lv_img_set_src(s->player_sprite, &HOOKRUN_PLAYER_IMAGE);
+    lv_img_set_src(s->player_sprite, &HOOKRUN_PLAYER_SPAWN_IMAGE);
     lv_obj_clear_flag(s->player_sprite, FL_CLICKABLE);
+    s->player_pose = 255;
     s->level_label = mk_text(root, 0, 7, SCREEN_W, FT_SMALL, C_WHITE, ALIGN_CENTER, "");
     s->status_label = mk_text(root, 0, 33, SCREEN_W, FT_SMALL, C_MUTED, ALIGN_CENTER, "");
     s->restart_button = mk_pill(root, 6, 344, 118, "Restart", 0, restart_click, s);
