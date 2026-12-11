@@ -52,12 +52,12 @@ jobs:
 
       - name: Validate F3X package
         run: |
-          python -I fit3-toolkit/src/f3x/build_f3x.py --check fitport/hookrun.f3x
+          python -I fit3-toolkit/src/f3x/build_f3x.py --check fitport/project-velcro.f3x
 
       - name: Upload installable app
         uses: actions/upload-artifact@v4
         with:
           name: project-velcro-f3x
-          path: fitport/hookrun.f3x
+          path: fitport/project-velcro.f3x
           if-no-files-found: error
           retention-days: 30
