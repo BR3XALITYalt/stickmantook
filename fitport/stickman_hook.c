@@ -14,7 +14,6 @@ typedef short i16;
 #define SAVE_PATH "/user/hookrun.sav"
 #define SAVE_MAGIC 0x48524e31u
 #define GRAVITY SCREEN_H
-#define HOOK_RANGE 152
 #define PLAYER_RADIUS 9
 #define PLAYER_HALF_HEIGHT 20
 #define FAIL_RESTART_MS 850
@@ -551,7 +550,9 @@ static void *hook_create(lv_obj_t *root) {
     HookRun *s = (HookRun *)app_malloc(sizeof(HookRun));
     ProgressFile saved;
     i32 i;
-    u16 zoom = (u16)((SCREEN_H * 256) / 96);
+    u16 zoom_h = (u16)((SCREEN_H * 256) / 96);
+    u16 zoom_w = (u16)((SCREEN_W * 256) / 64);
+    u16 zoom = zoom_h > zoom_w ? zoom_h : zoom_w;
     if (!s) return 0;
     fill8(s, 0, sizeof(HookRun));
     s->level = 0;
@@ -587,7 +588,7 @@ static void *hook_create(lv_obj_t *root) {
 
     for (i = 0; i < MAX_HOOKS; i++) {
         s->hooks[i] = lv_img_create(root);
-        lv_img_set_src(s->hooks[i], &HOOKRUN_HOOK_IMAGE);
+        lv_img_set_src(s->hooks[i], &HOOKRUN_HOOK_NEAR_IMAGE);
         lv_obj_clear_flag(s->hooks[i], FL_CLICKABLE);
         hide_box(s->hooks[i]);
     }
