@@ -392,7 +392,7 @@ static void render_world(HookRun *s) {
     for (i = 0; i < MAX_PLATFORMS; i++) {
         if (i < level->platform_count) {
             const RectSpec *p = &level->platforms[i];
-            show_image(s->platforms[i], p->x - camera + (p->w - 80) / 2, p->y - 40);
+            show_image(s->platforms[i], p->x - camera + (p->w - 80) / 2, p->y - 20);
         } else hide_box(s->platforms[i]);
     }
     for (i = 0; i < MAX_HAZARDS; i++) {
