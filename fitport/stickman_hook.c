@@ -26,6 +26,8 @@ typedef short i16;
 #define POSE_VICTORY 5
 #define CAMERA_ANCHOR 85
 #define TIMER_PERIOD 33
+#define HOOKRUN_IMG_SET_ZOOM(o,z) F(0x2c290f4c, void, (lv_obj_t *, u16))(o, z)
+#define HOOKRUN_IMG_SET_PIVOT(o,x,y) F(0x2c290e60, void, (lv_obj_t *, i32, i32))(o, x, y)
 #define PHASE_PLAY 0
 #define PHASE_WON 1
 #define PHASE_FAILED 2
@@ -46,8 +48,7 @@ typedef struct {
     lv_obj_t *field;
     lv_obj_t *platforms[MAX_PLATFORMS];
     lv_obj_t *hooks[MAX_HOOKS];
-    lv_obj_t *rope;
-    lv_point_t rope_points[2];
+    lv_obj_t *rope[ROPE_SEGMENTS];
     lv_obj_t *background_sprite, *finish_line_sprite;
     lv_obj_t *player_sprite, *goal_sprite;
     lv_obj_t *score_images[4];
@@ -453,18 +454,23 @@ static void render_world(HookRun *s) {
         } else hide_box(s->hooks[i]);
     }
 
-    show_image(s->finish_line_sprite, level->goal_x - camera - 2, 0);
+    show_image(s->finish_line_sprite, level->goal_x - camera - 8, 0);
     show_image(s->goal_sprite, level->goal_x - camera - 42, level->goal_y - 20);
 
     if (s->hook_index >= 0) {
         const HookPoint *h = &level->hooks[s->hook_index];
-        s->rope_points[0].x = h->x - camera;
-        s->rope_points[0].y = h->y;
-        s->rope_points[1].x = screen_x;
-        s->rope_points[1].y = player_y;
-        lv_line_set_points(s->rope, s->rope_points, 2);
-        lv_obj_clear_flag(s->rope, FL_HIDDEN);
-    } else hide_box(s->rope);
+        i32 hx = h->x - camera;
+        i32 dx = screen_x - hx;
+        i32 dy = player_y - h->y;
+        for (i = 0; i < ROPE_SEGMENTS; i++) {
+            i32 part = i;
+            i32 wx = hx + dx * part / (ROPE_SEGMENTS - 1);
+            i32 wy = h->y + dy * part / (ROPE_SEGMENTS - 1);
+            show_box(s->rope[i], wx - 2, wy - 2, 4, 4);
+        }
+    } else {
+        for (i = 0; i < ROPE_SEGMENTS; i++) hide_box(s->rope[i]);
+    }
 
     show_image(s->player_sprite, screen_x - 15, player_y - 20);
     render_score(s);
@@ -525,14 +531,14 @@ static void *hook_create(lv_obj_t *root) {
 
     s->background_sprite = lv_img_create(root);
     lv_img_set_src(s->background_sprite, &HOOKRUN_BACKGROUND_IMAGE);
-    lv_img_set_pivot(s->background_sprite, 0, 0);
-    lv_img_set_zoom(s->background_sprite, zoom);
+    HOOKRUN_IMG_SET_PIVOT(s->background_sprite, 0, 0);
+    HOOKRUN_IMG_SET_ZOOM(s->background_sprite, zoom);
     lv_obj_clear_flag(s->background_sprite, FL_CLICKABLE);
-    lv_obj_set_pos(s->background_sprite, 0, 0);
+    lv_obj_set_pos(s->background_sprite, (SCREEN_W - (64 * zoom / 256)) / 2, 0);
 
     s->field = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, 0x0000);
-    lv_obj_set_style_bg_opa(s->field, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s->field, 0, LV_PART_MAIN);
+    set_bg_opa(s->field, 0);
+    set_border_width(s->field, 0);
     lv_obj_add_flag(s->field, FL_CLICKABLE);
     lv_obj_add_event_cb(s->field, field_touch, 0, s);
 
@@ -543,12 +549,8 @@ static void *hook_create(lv_obj_t *root) {
         hide_box(s->platforms[i]);
     }
 
-    s->rope = lv_line_create(root);
-    lv_line_set_points(s->rope, s->rope_points, 2);
-    lv_obj_set_style_line_color(s->rope, lv_color_hex(0xffffff), LV_PART_MAIN);
-    lv_obj_set_style_line_width(s->rope, 2, LV_PART_MAIN);
-    lv_obj_clear_flag(s->rope, FL_CLICKABLE);
-    hide_box(s->rope);
+    for (i = 0; i < ROPE_SEGMENTS; i++)
+        s->rope[i] = make_decor(root, 0, 0, 4, 4, 0, C_WHITE);
 
     for (i = 0; i < MAX_HOOKS; i++) {
         s->hooks[i] = lv_img_create(root);
@@ -559,8 +561,8 @@ static void *hook_create(lv_obj_t *root) {
 
     s->finish_line_sprite = lv_img_create(root);
     lv_img_set_src(s->finish_line_sprite, &HOOKRUN_FINISH_LINE_IMAGE);
-    lv_img_set_pivot(s->finish_line_sprite, 0, 0);
-    lv_img_set_zoom(s->finish_line_sprite, zoom);
+    HOOKRUN_IMG_SET_PIVOT(s->finish_line_sprite, 0, 0);
+    HOOKRUN_IMG_SET_ZOOM(s->finish_line_sprite, zoom);
     lv_obj_clear_flag(s->finish_line_sprite, FL_CLICKABLE);
 
     s->goal_sprite = lv_img_create(root);
