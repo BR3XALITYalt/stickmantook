@@ -199,6 +199,9 @@ def main(output: Path) -> None:
             image = original.resize((52, 80), Image.Resampling.LANCZOS)
         elif name == "FINISH_LINE":
             image = ImageOps.fit(original, (4, 96), method=Image.Resampling.LANCZOS)
+        elif name in ("HOOK", "HOOK_NEAR", "HOOK_ACTIVE"):
+            # Preserve the full vertical hook silhouette instead of forcing it into a square.
+            image = fit_canvas(original, 32, 40, margin=0)
         else:
             image = fit_canvas(original, 28, 28, margin=0)
         images.append((f"HOOKRUN_{name}", image))
