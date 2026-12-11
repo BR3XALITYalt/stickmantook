@@ -46,6 +46,9 @@ jobs:
       - name: Prepare compact LVGL sprites
         run: python fitport/prepare_assets.py --output fitport/generated_assets.h
 
+      - name: Prepare original level-part pools
+        run: python fitport/generate_levels.py --output fitport/generated_level_parts.h
+
       - name: Build F3X package
         run: |
           python -I fit3-toolkit/src/f3x/build_f3x.py fitport/stickman_hook.c fitport/project-velcro.f3x --name "Project Velcro" --icon fitport/project_velcro_icon.png
