@@ -28155,6 +28155,7 @@
                         var r = n.speed.clone().multiplyScalar(t);
                         n.position.set(n.position.x + r.x, n.position.y + r.y), n.rotation += n.angularVelocity * t
                     }
+                    window.__stickmanHookMods && window.__stickmanHookMods.updateSpeed && window.__stickmanHookMods.updateSpeed(Math.hypot(n.speed.x, n.speed.y))
                 }, n.hookTo = function(t) {
                     var e = {
                         x: -1 * (t.position.x - n.position.x),
