@@ -135,10 +135,12 @@ def run():
     assert "lv_img_set_src(s->hooks_active[i], &HOOKRUN_HOOK_ACTIVE_IMAGE);" in source
     assert "HOOKRUN_IMG_SET_ZOOM(s->hooks_near[i], s->near_zoom);" in source
 
-    # One continuous image rope starts at the hook pivot and changes width live.
-    assert 'images.append(("HOOKRUN_ROPE", rope))' in assets
-    assert "s->rope_image.data = HOOKRUN_ROPE_DATA;" in source
-    assert "show_image(s->rope_sprite, hx, h->y);" in source
+    # The rope is a live indexed bitmap with a visible thickness and hook pivot.
+    assert "#define ROPE_THICKNESS 4" in source
+    assert "s->rope_image.hdr = HOOKRUN_HDR_I4(length, ROPE_THICKNESS);" in source
+    assert "s->rope_image.data = s->rope_data;" in source
+    assert "s->rope_image.data_size = 64u + (u32)(stride * ROPE_THICKNESS);" in source
+    assert "show_image(s->rope_sprite, hx, h->y - ROPE_THICKNESS / 2);" in source
 
     # Source bumpers preserve rotation, dimensions and bounce options.
     assert "u8 w, h, rotation, bounce, bounce_angle;" in source
