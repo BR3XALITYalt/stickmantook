@@ -10,6 +10,7 @@ typedef short i16;
 #define MAX_HOOKS 5
 #define MAX_PLATFORMS 3
 #define MAX_HAZARDS 2
+#define ROPE_SEGMENTS 48
 #define SAVE_PATH "/user/hookrun.sav"
 #define SAVE_MAGIC 0x48524e31u
 #define GRAVITY SCREEN_H
@@ -143,11 +144,6 @@ static i32 clamp_i32(i32 v, i32 lo, i32 hi) {
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
-}
-static i32 clamp_swing_omega(i32 omega, i32 radius) {
-    /* Keep tangential velocity under 800 px/s, independent of rope length. */
-    i32 limit = (800 * 10430) / radius;
-    return clamp_i32(omega, -limit, limit);
 }
 static lv_obj_t *make_decor(lv_obj_t *parent, i32 x, i32 y, i32 w, i32 h, i32 radius, u16 color) {
     lv_obj_t *o = mk_box(parent, x, y, w, h, radius, color);
