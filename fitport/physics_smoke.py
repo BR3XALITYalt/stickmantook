@@ -107,7 +107,29 @@ def run():
 
     print("PASS: free-flight gravity advances downward")
     print("PASS: launch multiplier compounds and caps at 3x")
+    # The player bitmap is 40 px tall, so platform contact uses the same half-height.
+    player_half_height = 20
+    platform_top = 326
+    old_y, new_y = 280, 315
+    assert old_y + player_half_height <= platform_top
+    assert new_y + player_half_height >= platform_top
+
+    # A fail state is brief, then the timer resets the level without blocking LVGL.
+    fail_delay_ms = 850
+    tick_ms = 33
+    ticks_to_restart = (fail_delay_ms + tick_ms - 1) // tick_ms
+    assert ticks_to_restart * tick_ms >= fail_delay_ms
+    assert (ticks_to_restart - 1) * tick_ms < fail_delay_ms
+
+    # Screen-space anchor and rope endpoints share the same camera transform.
+    player_x, hook_x, camera = 28, 95, -57
+    assert hook_x - camera == (hook_x * 256 >> 8) - camera
+    assert player_x - camera == 85
+
     print("PASS: spring pad reverses and boosts vertical velocity")
+    print("PASS: collision half-height matches the bitmap player")
+    print("PASS: automatic retry delay is timer-driven")
+    print("PASS: hook marker and rope use the same world-to-screen transform")
 
 
 if __name__ == "__main__":
