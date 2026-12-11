@@ -86,7 +86,7 @@
       panel.appendChild(label);
     }
 
-    addOption("Remove hooked velocity cap", "removeVelocityCap");
+    addOption("Remove velocity caps (hooks + bouncers)", "removeVelocityCap");
     addOption("Trace hooked circle path", "traceHookPath");
 
     const hint = document.createElement("p");
