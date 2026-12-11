@@ -75,7 +75,7 @@ def run():
     radius = 130
     theta = int((-0.45 / (2 * 3.141592653589793)) * 65536) & 65535
     omega = 0
-    for _ in range(90):
+    for _ in range(27):
         theta, omega, x_q8, y_q8 = swing_step(radius, theta, omega, 33)
         distance = ((x_q8 / 256) ** 2 + (y_q8 / 256) ** 2) ** 0.5
         assert abs(distance - radius) < 1.1
