@@ -55,7 +55,7 @@ def format_array(name: str, payload: bytes) -> str:
     rows = []
     for offset in range(0, len(payload), 12):
         rows.append("    " + ", ".join(f"0x{b:02x}" for b in payload[offset:offset + 12]) + ",")
-    return f"static const u8 {name}_DATA[] __attribute__((aligned(4))) = {{\\n" + "\\n".join(rows) + "\\n};\\n"
+    return f"static const u8 {name}_DATA[] __attribute__((aligned(4))) = {{\n" + "\n".join(rows) + "\n};\n"
 
 
 def main(output: Path) -> None:
@@ -88,12 +88,12 @@ def main(output: Path) -> None:
         chunks.append(
             f"static const Icon {name}_IMAGE = {{ "
             f"HOOKRUN_HDR_TCA({image.width}, {image.height}), "
-            f"sizeof({name}_DATA), {name}_DATA, 0 }};\\n"
+            f"sizeof({name}_DATA), {name}_DATA, 0 }};\n"
         )
         total += len(payload)
         print(f"{name}: {image.width}x{image.height}, {len(payload)} bytes (RGB565 + alpha)")
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text("\\n".join(chunks), encoding="ascii")
+    output.write_text("\n".join(chunks), encoding="ascii")
     print(f"Wrote {output}: {total} image bytes")
 
 
