@@ -143,6 +143,7 @@ def run():
     # Source bumpers preserve rotation, dimensions and bounce options.
     assert "u8 w, h, rotation, bounce, bounce_angle;" in source
     assert "world_to_bumper(p" in source
+    assert "(i32)(p->bounce & 0x7fu) * SCREEN_H * 8" in source
     assert "((i32)p->rotation * 3600) / 256" in source
     assert "p->bounce_angle != 255" in source
 
