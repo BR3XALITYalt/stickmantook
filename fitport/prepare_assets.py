@@ -203,6 +203,12 @@ def main(output: Path) -> None:
             image = fit_canvas(original, 28, 28, margin=0)
         images.append((f"HOOKRUN_{name}", image))
 
+    # The source draws its rope as a continuous white line. A long 1px
+    # bitmap lets LVGL render it from the hook pivot to the player without
+    # dozens of independently positioned squares.
+    rope = Image.new("RGBA", (1536, 1), (255, 255, 255, 255))
+    images.append(("HOOKRUN_ROPE", rope))
+
     score_font = ROOT / "fonts" / "JUNEGULL.ttf"
     if not score_font.is_file():
         raise FileNotFoundError(f"Missing original score font: {score_font}")
