@@ -74,7 +74,7 @@ def webpack_module(source: str, module_id: int) -> str:
 
 def context_entries(source: str, context_id: int) -> list[tuple[str, int]]:
     module = webpack_module(source, context_id)
-    pattern = re.compile(r'"\\./([^"]+\\.json)"\\s*:\\s*(\\d+)')
+    pattern = re.compile(r'"\./([^"]+\.json)"\s*:\s*(\d+)')
     entries = [(match.group(1), int(match.group(2))) for match in pattern.finditer(module)]
     if not entries:
         raise ValueError(f"Webpack context {context_id} contained no JSON entries")
@@ -84,7 +84,7 @@ def context_entries(source: str, context_id: int) -> list[tuple[str, int]]:
 
 
 def array_text(module: str, name: str) -> str:
-    match = re.search(rf"\\b{name}\\s*:\\s*\\[", module)
+    match = re.search(rf"\b{name}\s*:\s*\[", module)
     if not match:
         return ""
     opening = module.find("[", match.start())
@@ -146,7 +146,7 @@ def top_level_objects(source: str) -> list[str]:
 
 def numeric_field(source: str, name: str, default: float = 0.0) -> float:
     match = re.search(
-        rf"\\b{re.escape(name)}\\s*:\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?)",
+        rf"\b{re.escape(name)}\s*:\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)",
         source,
     )
     return float(match.group(1)) if match else default
@@ -154,10 +154,10 @@ def numeric_field(source: str, name: str, default: float = 0.0) -> float:
 
 def load_part(source: str, filename: str, module_id: int) -> dict:
     module = webpack_module(source, module_id)
-    spawn = re.search(r"spawnPoint\\s*:\\s*\\{\\s*x\\s*:\\s*([^,]+),\\s*y\\s*:\\s*([^}]+)\\}", module)
+    spawn = re.search(r"spawnPoint\s*:\s*\{\s*x\s*:\s*([^,]+),\s*y\s*:\s*([^}]+)\}", module)
     spawn_x = float(spawn.group(1)) if spawn else 0.0
     spawn_y = float(spawn.group(2)) if spawn else 0.0
-    finish = re.search(r"finishLine\\s*:\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?)", module)
+    finish = re.search(r"finishLine\s*:\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)", module)
     if not finish:
         raise ValueError(f"{filename} has no finishLine")
     hooks = []
@@ -166,12 +166,12 @@ def load_part(source: str, filename: str, module_id: int) -> dict:
                       round(numeric_field(item, "y") * HEIGHT)))
     bumpers = []
     for item in top_level_objects(array_text(module, "bumpers")):
-        options_match = re.search(r"\\bbounce\\s*:\\s*\\{([^{}]*)\\}", item)
+        options_match = re.search(r"\bbounce\s*:\s*\{([^{}]*)\}", item)
         options = options_match.group(1) if options_match else ""
         force = numeric_field(options, "force", 0.0)
         bounce = numeric_field(options, "bounce", 1.2)
         angle_match = re.search(
-            r"\\bangle\\s*:\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?)",
+            r"\bangle\s*:\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)",
             options,
         )
         bounce_angle = round(float(angle_match.group(1)) * 1800 / math.pi) if angle_match else -32768
@@ -187,7 +187,7 @@ def load_part(source: str, filename: str, module_id: int) -> dict:
             bounce_angle,
         ))
     obstacles = top_level_objects(array_text(module, "obstacles"))
-    source_id = int(re.search(r"(\\d+)", filename).group(1))
+    source_id = int(re.search(r"(\d+)", filename).group(1))
     return {
         "file": filename,
         "source_id": source_id,
@@ -202,7 +202,7 @@ def load_part(source: str, filename: str, module_id: int) -> dict:
 def c_array(name: str, c_type: str, values: list[str]) -> str:
     if not values:
         values = ["{0}"]
-    return f"static const {c_type} {name}[{len(values)}] = {{\\n    " + ",\\n    ".join(values) + "\\n};\\n"
+    return f"static const {c_type} {name}[{len(values)}] = {{\n    " + ",\n    ".join(values) + "\n};\n"
 
 
 def build_header(source: str) -> str:
@@ -265,7 +265,7 @@ def build_header(source: str) -> str:
     hook_count = sum(len(p["hooks"]) for pool in pools.values() for p in pool)
     bumper_count = sum(len(p["bumpers"]) for pool in pools.values() for p in pool)
     chunks.append(f"/* Pool totals: {hook_count} hooks, {bumper_count} bumpers. */")
-    return "\\n".join(chunks) + "\\n"
+    return "\n".join(chunks) + "\n"
 
 
 def main() -> None:
