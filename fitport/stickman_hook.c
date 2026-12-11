@@ -13,7 +13,7 @@ typedef short i16;
 #define ROPE_DOTS 7
 #define SAVE_PATH "/user/hookrun.sav"
 #define SAVE_MAGIC 0x48524e31u
-#define GRAVITY 620
+#define GRAVITY SCREEN_H
 #define HOOK_RANGE 152
 #define PLAYER_RADIUS 9
 #define PLAYER_HALF_HEIGHT 20
@@ -55,8 +55,7 @@ typedef struct {
     lv_timer_t *timer;
     char level_text[TXT_MAX], status_text[TXT_MAX], next_text[TXT_MAX];
     i32 x, y, vx, vy;
-    i32 speed_mul_q8;
-    i32 theta_q8, omega_q8, rope_radius;
+    i32 theta_q8, omega_q8, rope_radius_q8, hook_pull_ms;
     i32 camera_x, last_tick, level, hook_index;
     u32 failed_at;
     u8 held, phase, unlocked, shown_phase, player_pose;
@@ -182,20 +181,10 @@ static void render_level_label(HookRun *s) {
     set_txt(s->level_label, s->level_text, b);
 }
 static void render_status(HookRun *s) {
-    char b[TXT_MAX];
-    char *p;
     const char *message = "HOLD TO SWING / RELEASE";
     if (s->phase == PHASE_WON) message = "LEVEL CLEAR - TAP NEXT";
     else if (s->phase == PHASE_FAILED) message = "MISSED - TAP TO RETRY";
     else if (s->phase == PHASE_ALL_DONE) message = "ALL 6 COMPLETE";
-    else if (s->hook_index >= 0 || s->speed_mul_q8 > 256) {
-        u32 hundredths = ((u32)s->speed_mul_q8 * 100u + 128u) / 256u;
-        p = put(b, s->hook_index >= 0 ? "SWING x" : "BOOST x");
-        p = putn(p, hundredths / 100u, 1);
-        p = put(p, ".");
-        putn(p, hundredths % 100u, 2);
-        message = b;
-    }
     set_txt(s->status_label, s->status_text, message);
     set_txt(s->next_label, s->next_text, s->phase == PHASE_ALL_DONE ? "DONE" : "NEXT");
     if (s->shown_phase != s->phase) {
@@ -203,6 +192,7 @@ static void render_status(HookRun *s) {
         s->shown_phase = s->phase;
     }
 }
+
 static void save_progress(HookRun *s) {
     ProgressFile f;
     f.magic = SAVE_MAGIC;
@@ -215,8 +205,7 @@ static void reset_level(HookRun *s) {
     s->x = (i32)level->start_x << 8;
     s->y = (i32)level->start_y << 8;
     s->vx = 0; s->vy = 0;
-    s->speed_mul_q8 = 256;
-    s->theta_q8 = 0; s->omega_q8 = 0; s->rope_radius = 0;
+    s->theta_q8 = 0; s->omega_q8 = 0; s->rope_radius_q8 = 0; s->hook_pull_ms = 0;
     s->camera_x = 0; s->hook_index = -1;
     s->held = 0; s->phase = PHASE_PLAY;
     s->speed_mul_q8 = 256;
@@ -238,7 +227,7 @@ static void start_next_level(HookRun *s) {
 }
 static void mark_won(HookRun *s) {
     s->phase = PHASE_WON;
-    s->held = 0; s->hook_index = -1; s->omega_q8 = 0;
+    s->held = 0; s->hook_index = -1; s->omega_q8 = 0; s->rope_radius_q8 = 0; s->hook_pull_ms = 0;
     set_player_pose(s, POSE_VICTORY);
     if (s->unlocked < s->level + 2) {
         s->unlocked = (u8)(s->level + 2);
@@ -259,58 +248,50 @@ static void mark_failed(HookRun *s) {
 static void try_attach(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 px = s->x >> 8, py = s->y >> 8;
-    i32 best_distance = HOOK_RANGE + 1, best_index = -1, i;
+    i32 best_distance = 2147480000, best_index = -1, i;
     for (i = 0; i < level->hook_count; i++) {
-        i32 dx = px - level->hooks[i].x;
-        i32 dy = py - level->hooks[i].y;
+        i32 dx = px - level->hooks[i].x, dy = py - level->hooks[i].y;
         i32 distance = (i32)isqrt_u32((u32)(dx * dx + dy * dy));
         if (distance < best_distance) { best_distance = distance; best_index = i; }
     }
-    if (best_index < 0 || best_distance < 28 || best_distance > HOOK_RANGE) return;
+    if (best_index < 0 || best_distance < 1) return;
     {
         i32 dx = px - level->hooks[best_index].x;
         i32 dy = py - level->hooks[best_index].y;
-        i32 best_angle = 0, best_dot = -2147480000, angle;
+        i32 angle, best_angle = 0, best_dot = -2147480000;
         for (angle = 0; angle < 256; angle++) {
             i32 dot = dx * sin_q15(angle) + dy * cos_q15(angle);
             if (dot > best_dot) { best_dot = dot; best_angle = angle; }
         }
         s->theta_q8 = best_angle << 8;
-        s->rope_radius = best_distance;
+        s->rope_radius_q8 = best_distance << 8;
         {
-            i32 sn = sin_q15(best_angle), cs = cos_q15(best_angle);
-            i32 vx = s->vx / 256, vy = s->vy / 256;
-            i32 tangent = vx * cs - vy * sn;
-            /* theta uses 65536 units per turn: 10430 units per radian. */
-            s->omega_q8 = clamp_swing_omega(tangent * 10430 / best_distance, best_distance);
+            i32 tangent_q8 = mul_q15(s->vx, cos_q15(best_angle)) -
+                            mul_q15(s->vy, sin_q15(best_angle));
+            s->omega_q8 = (tangent_q8 * 10430) / s->rope_radius_q8;
             s->omega_q8 = s->omega_q8 * 1075 / 1000;
         }
     }
     s->hook_index = best_index;
+    s->hook_pull_ms = 200;
 }
 
-/* Tangent velocity is preserved when the player releases the hook. */
 static void release_hook(HookRun *s) {
     if (s->hook_index < 0) return;
     {
         i32 angle = (s->theta_q8 >> 8) & 255;
-        i32 sn = sin_q15(angle), cs = cos_q15(angle);
-        i32 product = s->rope_radius * s->omega_q8;
-        i32 quotient = product / 10430, remainder = product % 10430;
-        i32 tangent_speed_q8 = quotient * 256 + remainder * 256 / 10430;
-        s->vx = mul_q15(tangent_speed_q8, cs);
-        s->vy = mul_q15(-tangent_speed_q8, sn);
+        i32 speed_q8 = (s->rope_radius_q8 * s->omega_q8) / 10430;
+        s->vx = mul_q15(speed_q8, cos_q15(angle));
+        s->vy = mul_q15(-speed_q8, sin_q15(angle));
     }
-    /* Match the original game's fixed 1.2x unhook boost. */
-    s->speed_mul_q8 = 307;
     s->vx = s->vx * 6 / 5;
     s->vy = s->vy * 6 / 5;
     set_player_pose(s, POSE_BALL);
-    s->vx = clamp_i32(s->vx, -1100 * 256, 1100 * 256);
-    s->vy = clamp_i32(s->vy, -1100 * 256, 1100 * 256);
     s->hook_index = -1;
-    s->rope_radius = 0;
+    s->rope_radius_q8 = 0;
+    s->hook_pull_ms = 0;
 }
+
 static void check_platforms(HookRun *s, i32 old_x, i32 old_y) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 i;
@@ -324,23 +305,22 @@ static void check_platforms(HookRun *s, i32 old_x, i32 old_y) {
         i32 new_bottom = s->y + (PLAYER_HALF_HEIGHT << 8);
         i32 dy = s->y - old_y;
         if (dy > 0 && old_bottom <= top && new_bottom >= top) {
-            /* Interpolate horizontal position at the actual crossing time.
-             * This avoids missing a narrow bumper during a fast fall. */
             i32 hit_x = old_x + ((s->x - old_x) * (top - old_bottom)) / dy;
             if (hit_x >= left && hit_x <= right) {
-                i32 impact = s->vy;
+                i32 speed = s->vy * 6 / 5;
+                i32 minimum = (SCREEN_H * 256) / 10;
+                i32 maximum = SCREEN_H * 3 * 256;
                 s->x = hit_x;
                 s->y = top - (PLAYER_HALF_HEIGHT << 8);
-                /* Original bumper behavior reflects the normal velocity,
-                 * boosts it by about 1.2x, and enforces a minimum rebound. */
-                s->vy = -clamp_i32(impact * 6 / 5, 100 * 256, 950 * 256);
-                s->speed_mul_q8 = 307;
+                speed = clamp_i32(speed, minimum, maximum);
+                s->vy = -speed;
                 return;
             }
         }
     }
 }
-static int hit_hazard(HookRun *s) {
+
+static int hit_hazardstatic int hit_hazard(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 px = s->x >> 8, py = s->y >> 8, i;
     for (i = 0; i < level->hazard_count; i++) {
@@ -350,37 +330,37 @@ static int hit_hazard(HookRun *s) {
     }
     return 0;
 }
-static void simulate(HookRun *s, i32 dt) {
+static void simulate_step(HookRun *s, i32 dt) {
     const LevelSpec *level = &LEVELS[s->level];
     if (s->phase != PHASE_PLAY) return;
     if (s->held && s->hook_index < 0) try_attach(s);
-
     if (s->hook_index >= 0) {
-        i32 radius = s->rope_radius;
         const HookPoint *h = &level->hooks[s->hook_index];
-        /* High-speed swings can rotate by many table steps per frame.
-         * Integrate in <=10 ms slices to keep the rope stable. */
-        i32 steps = (dt + 9) / 10;
-        i32 step_dt = dt / steps;
-        i32 remainder = dt % steps;
-        i32 n;
-        for (n = 0; n < steps; n++) {
-            i32 slice = step_dt + (n < remainder ? 1 : 0);
-            i32 angle = (s->theta_q8 >> 8) & 255;
-            i32 sn = sin_q15(angle);
-            i32 angular_accel = -(GRAVITY * 41 * sn) / (128 * radius);
-            s->omega_q8 += angular_accel * slice / 1000;
-            s->omega_q8 = clamp_swing_omega(s->omega_q8, radius);
-            s->theta_q8 = (i32)(((u32)s->theta_q8 +
-                (u32)(s->omega_q8 * slice / 1000)) & 65535u);
+        i32 angle, sn, cs;
+        if (s->hook_pull_ms > 0) {
+            i32 shrink_ms = s->hook_pull_ms < dt ? s->hook_pull_ms : dt;
+            i32 shrink_q8 = (SCREEN_H * 3 * 256 * shrink_ms) / 10000;
+            i32 minimum_q8 = (SCREEN_H * 5 * 256) / 100;
+            s->rope_radius_q8 -= shrink_q8;
+            if (s->rope_radius_q8 < minimum_q8) s->rope_radius_q8 = minimum_q8;
+            s->hook_pull_ms -= shrink_ms;
         }
+        angle = (s->theta_q8 >> 8) & 255;
+        sn = sin_q15(angle);
         {
-            i32 angle = (s->theta_q8 >> 8) & 255;
+            /* Convert -g*sin(theta)/r from radians to 65536-unit turns. */
+            i32 angular_accel = -(GRAVITY * 82 * sn) / s->rope_radius_q8;
+            s->omega_q8 += angular_accel * dt / 1000;
+            s->theta_q8 = (i32)(((u32)s->theta_q8 +
+                (u32)(s->omega_q8 * dt / 1000)) & 65535u);
+        }
+        angle = (s->theta_q8 >> 8) & 255;
+        sn = sin_q15(angle);
+        cs = cos_q15(angle);
+        s->x = ((i32)h->x << 8) + (s->rope_radius_q8 * sn) / 32768;
+        s->y = ((i32)h->y << 8) + (s->rope_radius_q8 * cs) / 32768;
+        {
             i32 signed_angle = angle > 127 ? angle - 256 : angle;
-            i32 sn = sin_q15(angle);
-            i32 cs = cos_q15(angle);
-            s->x = ((i32)h->x << 8) + ((radius << 8) * sn) / 32768;
-            s->y = ((i32)h->y << 8) + ((radius << 8) * cs) / 32768;
             if (abs_i32(s->omega_q8) < 5215) set_player_pose(s, POSE_HOOKED0);
             else if ((signed_angle < 0 && s->omega_q8 < 0) ||
                      (signed_angle > 0 && s->omega_q8 > 0)) set_player_pose(s, POSE_HOOKED1);
@@ -388,21 +368,25 @@ static void simulate(HookRun *s, i32 dt) {
         }
     } else {
         i32 old_x = s->x, old_y = s->y;
+        /* AIR_FRICTION is zero in the original game. */
         s->vy += GRAVITY * 256 * dt / 1000;
-        s->vx -= s->vx * 2 * dt / 1000;
         s->x += s->vx * dt / 1000;
         s->y += s->vy * dt / 1000;
-        s->vx = clamp_i32(s->vx, -1100 * 256, 1100 * 256);
-        s->vy = clamp_i32(s->vy, -1100 * 256, 1100 * 256);
         check_platforms(s, old_x, old_y);
     }
-
     if (hit_hazard(s)) { mark_failed(s); return; }
     {
         i32 px = s->x >> 8, py = s->y >> 8;
-        if (px >= level->goal_x && abs_i32(py - level->goal_y) <= 72) { mark_won(s); return; }
-        if (py > 430 || px < -20 || px > level->goal_x + 120) { mark_failed(s); return; }
+        if (px >= level->goal_x) { mark_won(s); return; }
+        if (s->hook_index < 0 && s->vy > 0 &&
+            (py > (SCREEN_H * 115 / 100) || px < 0)) mark_failed(s);
     }
+}
+
+static void simulate(HookRun *s, i32 dt) {
+    i32 n, base = dt / 4, remainder = dt % 4;
+    for (n = 0; n < 4 && s->phase == PHASE_PLAY; n++)
+        simulate_step(s, base + (n < remainder ? 1 : 0));
 }
 
 static void render_world(HookRun *s) {
