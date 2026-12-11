@@ -60,14 +60,23 @@
         color: #f5f5f5;
       }
       #stickman-mod-toggle {
-        top: 12px; right: 12px; padding: 9px 13px;
+        top: calc(env(safe-area-inset-top, 0px) + 10px);
+        right: calc(env(safe-area-inset-right, 0px) + 10px);
+        min-height: 42px;
+        padding: 10px 14px;
         border: 1px solid #555; border-radius: 5px;
         background: #171717; color: #fff;
         font-size: 12px; font-weight: 700; letter-spacing: .08em;
         cursor: pointer;
+        touch-action: manipulation;
       }
       #stickman-mod-panel {
-        top: 50px; right: 12px; width: 270px; padding: 14px;
+        top: calc(env(safe-area-inset-top, 0px) + 60px);
+        right: calc(env(safe-area-inset-right, 0px) + 10px);
+        width: min(300px, calc(100vw - 20px));
+        max-height: calc(100vh - 76px);
+        max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        padding: 12px;
         border: 1px solid #555; border-radius: 6px;
         background: rgba(20, 20, 20, .97);
         box-shadow: 0 5px 24px rgba(0, 0, 0, .45);
@@ -118,9 +127,11 @@
       #stickman-freecam-help {
         position: fixed;
         z-index: 2147483646;
-        right: 14px;
-        bottom: 14px;
-        max-width: 330px;
+        left: max(10px, env(safe-area-inset-left, 0px));
+        right: max(10px, env(safe-area-inset-right, 0px));
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+        max-width: 430px;
+        margin: 0 auto;
         box-sizing: border-box;
         padding: 9px 12px;
         border: 1px solid rgba(255,255,255,.3);
@@ -128,6 +139,7 @@
         background: rgba(18,18,18,.9);
         color: #fff;
         font: 12px/1.5 Arial, sans-serif;
+        text-align: center;
         pointer-events: none;
       }
       #stickman-freecam-reset {
@@ -148,10 +160,28 @@
         left: 0 !important;
         width: 100vw !important;
         height: 100vh !important;
+        height: 100dvh !important;
+        touch-action: none;
         transform-origin: 50% 50%;
         transform-style: preserve-3d;
         backface-visibility: hidden;
         will-change: transform;
+      }
+      @media (max-width: 600px) {
+        #stickman-mod-panel label { min-height: 30px; }
+        #stickman-mod-panel input:not([type="range"]) {
+          width: 20px; height: 20px; margin-top: 0;
+        }
+        #stickman-mod-panel input[type="range"] {
+          min-height: 34px;
+        }
+        #stickman-speedometer {
+          left: calc(env(safe-area-inset-left, 0px) + 10px);
+          bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+          min-width: 108px;
+          padding: 8px 10px;
+          font-size: 15px;
+        }
       }
     `;
     document.head.appendChild(style);
@@ -259,24 +289,106 @@
     });
     canvasWatcher.observe(document.documentElement, { childList: true, subtree: true });
 
+    // Touch freecam: one finger orbits; two fingers pan and pinch to zoom.
+    const touchPointers = new Map();
+    let lastTouchCenter = null;
+    let lastTouchDistance = 0;
+
+    function isGameCanvasTarget(target) {
+      const canvas = getGameCanvas();
+      return Boolean(canvas && (target === canvas || canvas.contains(target)));
+    }
+
+    function updateTouchBaseline() {
+      const points = Array.from(touchPointers.values());
+      if (points.length >= 2) {
+        const a = points[0];
+        const b = points[1];
+        lastTouchCenter = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        lastTouchDistance = Math.hypot(a.x - b.x, a.y - b.y);
+      } else {
+        lastTouchCenter = null;
+        lastTouchDistance = 0;
+      }
+    }
+
+    function endTouchPointer(event) {
+      if (!touchPointers.has(event.pointerId)) return false;
+      touchPointers.delete(event.pointerId);
+      updateTouchBaseline();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return true;
+    }
+
     document.addEventListener("pointerdown", event => {
-      if (!freecam.enabled || event.button !== 2) return;
+      if (!freecam.enabled) return;
+      if (event.pointerType === "touch") {
+        if (!isGameCanvasTarget(event.target)) return;
+        touchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        updateTouchBaseline();
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (event.button !== 2) return;
       freecam.dragging = true;
       event.preventDefault();
       event.stopImmediatePropagation();
     }, true);
 
     document.addEventListener("pointermove", event => {
-      if (!freecam.enabled || !freecam.dragging) return;
+      if (!freecam.enabled) return;
+
+      if (touchPointers.has(event.pointerId)) {
+        const previous = touchPointers.get(event.pointerId);
+        const current = { x: event.clientX, y: event.clientY };
+        const dx = current.x - previous.x;
+        const dy = current.y - previous.y;
+        touchPointers.set(event.pointerId, current);
+
+        if (touchPointers.size === 1) {
+          freecam.yaw += dx * 0.32;
+          freecam.pitch = Math.max(-65, Math.min(65, freecam.pitch - dy * 0.32));
+        } else {
+          const points = Array.from(touchPointers.values()).slice(0, 2);
+          const center = {
+            x: (points[0].x + points[1].x) / 2,
+            y: (points[0].y + points[1].y) / 2
+          };
+          const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+
+          if (lastTouchCenter) {
+            freecam.x += center.x - lastTouchCenter.x;
+            freecam.y += center.y - lastTouchCenter.y;
+          }
+          if (lastTouchDistance > 0 && distance > 0) {
+            freecam.zoom = Math.max(0.5, Math.min(2.1, freecam.zoom * distance / lastTouchDistance));
+          }
+          lastTouchCenter = center;
+          lastTouchDistance = distance;
+        }
+
+        applyFreecamTransform();
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+
+      if (!freecam.dragging) return;
       freecam.yaw += event.movementX * 0.24;
       freecam.pitch = Math.max(-65, Math.min(65, freecam.pitch - event.movementY * 0.24));
       applyFreecamTransform();
       event.preventDefault();
+      event.stopImmediatePropagation();
     }, true);
 
     document.addEventListener("pointerup", event => {
+      if (endTouchPointer(event)) return;
       if (event.button === 2) freecam.dragging = false;
     }, true);
+
+    document.addEventListener("pointercancel", endTouchPointer, true);
 
     document.addEventListener("contextmenu", event => {
       if (freecam.enabled) event.preventDefault();
@@ -388,12 +500,17 @@
     freecamHelp = document.createElement("output");
     freecamHelp.id = "stickman-freecam-help";
     freecamHelp.hidden = true;
-    freecamHelp.textContent = "3D FREECAM  |  Right-drag: orbit  |  Wheel: zoom  |  WASD: pan  |  Q/E: roll  |  F3: toggle";
+    const touchControlsAvailable = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    freecamHelp.textContent = touchControlsAvailable
+      ? "3D FREECAM  |  Drag: orbit  |  Pinch: zoom  |  Two fingers: pan  |  Reset in MODS"
+      : "3D FREECAM  |  Right-drag: orbit  |  Wheel: zoom  |  WASD: pan  |  Q/E: roll  |  F3: toggle";
     document.body.appendChild(freecamHelp);
 
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. Freecam: right-drag to orbit, wheel to zoom, WASD to pan, Q/E to roll. F2 opens this menu; F3 toggles freecam.";
+    hint.textContent = touchControlsAvailable
+      ? "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. Freecam: drag to orbit, pinch to zoom, and use two fingers to pan. Tap the freecam checkbox to toggle it."
+      : "Physics changes apply immediately. No-fail disables automatic fall resets; press R to respawn. Freecam: right-drag to orbit, wheel to zoom, WASD to pan, Q/E to roll. F2 opens this menu; F3 toggles freecam.";
     panel.appendChild(hint);
 
     function setOpen(open) {
