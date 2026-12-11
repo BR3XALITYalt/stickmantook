@@ -174,16 +174,17 @@ def load_part(source: str, filename: str, module_id: int) -> dict:
             r"\bangle\s*:\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)",
             options,
         )
-        bounce_angle = round(float(angle_match.group(1)) * 1800 / math.pi) if angle_match else -32768
-        # Negative bounce_q8 represents the source's explicit bounceForce.
-        bounce_q8 = -round(force * 256) if force else round(bounce * 256)
+        bounce_angle = (round(float(angle_match.group(1)) * 256 / (2 * math.pi)) & 255) if angle_match else 255
+        # Compact behavior byte: bit 7 marks bounceForce; lower seven bits
+        # store the multiplier or force in Q5 units.
+        bounce_code = (0x80 | min(127, round(force * 32))) if force else min(127, round(bounce * 32))
         bumpers.append((
             round(numeric_field(item, "x") * HEIGHT),
             round(numeric_field(item, "y") * HEIGHT),
             round(numeric_field(item, "w", 0.15) * HEIGHT),
             round(numeric_field(item, "h", 0.04) * HEIGHT),
-            round(numeric_field(item, "rotation") * 1800 / math.pi),
-            bounce_q8,
+            round(numeric_field(item, "rotation") * 256 / (2 * math.pi)) & 255,
+            bounce_code,
             bounce_angle,
         ))
     obstacles = top_level_objects(array_text(module, "obstacles"))
