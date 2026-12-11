@@ -318,16 +318,16 @@ static void try_attach(HookRun *s) {
         i32 dx = px - level->hooks[best_index].x;
         i32 dy = py - level->hooks[best_index].y;
         i32 angle, best_angle = 0, best_dot = -2147480000;
-        i32 candidate, refined_angle, refined_dot = -2147480000;
+        i32 candidate, first_candidate, last_candidate;
+        i32 refined_angle, refined_dot = -2147480000;
         for (angle = 0; angle < 256; angle++) {
             i32 dot = dx * sin_q15(angle) + dy * cos_q15(angle);
             if (dot > best_dot) { best_dot = dot; best_angle = angle; }
         }
         refined_angle = best_angle << 8;
-        {
-            i32 first_candidate = refined_angle - 128;
-            i32 last_candidate = refined_angle + 128;
-            for (candidate = first_candidate; candidate <= last_candidate; candidate++) {
+        first_candidate = refined_angle - 128;
+        last_candidate = refined_angle + 128;
+        for (candidate = first_candidate; candidate <= last_candidate; candidate++) {
             i32 dot = dx * sin_turn_q15(candidate) + dy * cos_turn_q15(candidate);
             if (dot > refined_dot) {
                 refined_dot = dot;
