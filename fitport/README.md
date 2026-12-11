@@ -13,27 +13,26 @@ A stripped-down native swinging-platformer for the Samsung Galaxy Fit3. This is 
 
 Game objects are native LVGL boxes. The source includes a compact fixed-point sine table and integer square root, avoiding a dependency on libm or floating-point helper routines.
 
-## Build
+## Build on GitHub, download on Windows
 
-The app is built against the Fit3 Toolkit, which remains a separate repository. Clone that toolkit separately and install its documented dependencies, including the ARM embedded compiler.
+You do **not** need Linux, WSL, Docker, or the ARM compiler installed on your Windows PC to build the app. GitHub Actions builds it on a temporary Ubuntu runner and publishes the resulting `.f3x` as a downloadable artifact.
 
-In Windows CMD, point FIT3_TOOLKIT at the toolkit checkout:
+1. Open the repository's **Actions** tab.
+2. Select **Build Fit3 app**.
+3. Click **Run workflow** and run it on `main`. Changes under `fitport/` also trigger a build automatically.
+4. Open the completed run.
+5. Under **Artifacts**, download `hookrun-f3x`.
+6. Extract the ZIP. It contains `hookrun.f3x`.
 
-```bat
-set FIT3_TOOLKIT=C:\src\fit3-toolkit
-fitport\build.bat
-```
+The workflow runs the fixed-point physics smoke checks, compiles with the ARM embedded compiler, and validates the F3X package before uploading it. Failed checks prevent an artifact from being published.
 
-The script writes fitport\hookrun.f3x and runs the toolkit package validator. The builder requires arm-none-eabi-gcc and the Python dependencies documented by the toolkit.
+Workflow file: [../.github/workflows/fit3-build.yml](../.github/workflows/fit3-build.yml)
 
-To install after a successful build:
+## Install on the watch
 
-```bat
-set FIT3_TOOLKIT=C:\src\fit3-toolkit
-fitport\install.bat
-```
+The toolkit documents PC Bluetooth installation through Linux only. A GitHub-hosted runner cannot connect to your nearby watch, so it can build the app but cannot install it over Bluetooth.
 
-Installation uses the toolkit Bluetooth app installer. The watch must already have the Application Hub and required Bluetooth patches. The package targets firmware R390XXU0AZA3; it is not firmware-independent.
+The toolkit's Android app is the straightforward supported route: open its Apps tab and install the downloaded `.f3x` file. The watch must already have the Application Hub and the required Bluetooth patches. The toolkit has only been tested on firmware R390XXU0AZA3; verify the watch's firmware before attempting installation.
 
 ## Controls
 
@@ -49,4 +48,4 @@ All files for this port live in this directory. The website files in the reposit
 
 ## Status
 
-This is the first native gameplay implementation. Source-level physics and level data are present, but an installable package has not yet been built or tested on a physical watch. Build it and validate the F3X package first, then verify touch press/release events, frame rate, collision feel and level layouts on the actual Fit3.
+The native gameplay implementation and automated build workflow are present. The workflow still needs to complete successfully before the first installable package exists. A successful cloud build does not replace physical-watch testing of touch events, physics feel, frame rate and stability.
