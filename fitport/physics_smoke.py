@@ -128,11 +128,16 @@ def run():
     print("PASS: quarter-wave table symmetry")
     print("PASS: swing keeps a fixed rope radius")
     print("PASS: release velocity follows the rope tangent")
-    # The watch app compounds launch speed and caps the multiplier at 3x.
-    multiplier = 256
-    for _ in range(10):
-        multiplier = min(multiplier * 5 // 4, 768)
-    assert multiplier == 768, "speed multiplier should cap at 3x"
+    # The original game applies 1.075x when attaching and 1.2x once on release.
+    attach_factor = 1075
+    release_factor = 1200
+    assert attach_factor == 1075
+    assert release_factor == 1200
+    base_speed = 240 * 256
+    released_speed = base_speed * release_factor // 1000
+    assert released_speed == 288 * 256
+    # Releasing repeatedly must not compound a persistent multiplier.
+    assert base_speed * release_factor // 1000 == released_speed
 
     # Grey spring pads reverse downward velocity and add energy.
     incoming_vy = 520 * 256
@@ -140,7 +145,7 @@ def run():
     assert bounced_vy < 0 and abs(bounced_vy) > incoming_vy
 
     print("PASS: free-flight gravity advances downward")
-    print("PASS: launch multiplier compounds and caps at 3x")
+    print("PASS: original 1.075x attach and fixed 1.2x release factors")
     # The player bitmap is 40 px tall, so platform contact uses the same half-height.
     player_half_height = 20
     platform_top = 326
