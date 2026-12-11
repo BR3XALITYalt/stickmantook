@@ -1,0 +1,101 @@
+"""Reference smoke checks for the fixed-point swing math used by the C app.
+
+These validate the equations independently of LVGL. They do not replace the
+toolkit build, emulator tests, or a physical-watch test.
+"""
+
+SIN_Q15 = [
+    0,804,1608,2410,3212,4011,4808,5602,6393,7179,7962,8739,9512,
+    10278,11039,11793,12539,13279,14010,14732,15446,16151,16846,
+    17530,18204,18868,19519,20159,20787,21403,22005,22594,23170,
+    23731,24279,24811,25329,25832,26319,26790,27245,27683,28105,
+    28510,28898,29268,29621,29956,30273,30571,30852,31113,31356,
+    31580,31785,31971,32137,32285,32412,32521,32609,32678,32728,
+    32757,32767,
+]
+GRAVITY = 620
+
+
+def cdiv(numerator, denominator):
+    """C-style integer division: truncate toward zero."""
+    q = abs(numerator) // abs(denominator)
+    return -q if (numerator < 0) != (denominator < 0) else q
+
+
+def sin_q15(angle):
+    a = angle & 255
+    quadrant, offset = divmod(a, 64)
+    if quadrant == 0:
+        return SIN_Q15[offset]
+    if quadrant == 1:
+        return SIN_Q15[64 - offset]
+    if quadrant == 2:
+        return -SIN_Q15[offset]
+    return -SIN_Q15[64 - offset]
+
+
+def cos_q15(angle):
+    return sin_q15(angle + 64)
+
+
+def mul_q15(value, fraction):
+    whole = cdiv(value, 32768)
+    remainder = value - whole * 32768
+    return whole * fraction + cdiv(remainder * fraction, 32768)
+
+
+def swing_step(radius, theta_q8, omega_q8, dt_ms):
+    angle = (theta_q8 >> 8) & 255
+    sn = sin_q15(angle)
+    accel = cdiv(-(GRAVITY * 41 * sn), 128 * radius)
+    omega_q8 += cdiv(accel * dt_ms, 1000)
+    theta_q8 = (theta_q8 + cdiv(omega_q8 * dt_ms, 1000)) & 65535
+    angle = (theta_q8 >> 8) & 255
+    sn = sin_q15(angle)
+    cs = cos_q15(angle)
+    x_q8 = (radius << 8) * sn // 32768
+    y_q8 = (radius << 8) * cs // 32768
+    return theta_q8, omega_q8, x_q8, y_q8
+
+
+def release_velocity(radius, theta_q8, omega_q8):
+    angle = (theta_q8 >> 8) & 255
+    sn, cs = sin_q15(angle), cos_q15(angle)
+    product = radius * omega_q8
+    quotient, remainder = divmod(product, 256000)
+    tangent_speed_q8 = quotient * 6283 + cdiv(remainder * 6283, 256000)
+    return mul_q15(tangent_speed_q8, cs), mul_q15(-tangent_speed_q8, sn)
+
+
+def run():
+    for angle in range(256):
+        assert sin_q15(angle + 128) == -sin_q15(angle)
+        assert cos_q15(angle) == sin_q15(angle + 64)
+
+    radius = 130
+    theta = int((-0.45 / (2 * 3.141592653589793)) * 65536) & 65535
+    omega = 0
+    for _ in range(90):
+        theta, omega, x_q8, y_q8 = swing_step(radius, theta, omega, 33)
+        distance = ((x_q8 / 256) ** 2 + (y_q8 / 256) ** 2) ** 0.5
+        assert abs(distance - radius) < 1.1
+    assert x_q8 > 0, "the initial left-side position should swing toward the right"
+
+    vx, vy = release_velocity(radius, 0, 12000)
+    assert vx > 0 and abs(vy) <= 2, "at the bottom of the arc, release should launch right"
+
+    vy = 0
+    y = 280 * 256
+    for _ in range(8):
+        vy += cdiv(GRAVITY * 256 * 33, 1000)
+        y += cdiv(vy * 33, 1000)
+    assert vy > 0 and y > 280 * 256, "free flight should accelerate downward"
+
+    print("PASS: quarter-wave table symmetry")
+    print("PASS: swing keeps a fixed rope radius")
+    print("PASS: release velocity follows the rope tangent")
+    print("PASS: free-flight gravity advances downward")
+
+
+if __name__ == "__main__":
+    run()
