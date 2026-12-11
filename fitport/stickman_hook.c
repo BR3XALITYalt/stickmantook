@@ -60,7 +60,7 @@ typedef struct {
     i32 theta_q8, omega_q8, rope_radius_q8, hook_pull_ms;
     i32 camera_x, last_tick, level, hook_index;
     u32 failed_at;
-    u8 held, phase, unlocked, shown_phase, player_pose;
+    u8 held, phase, unlocked, shown_phase, player_pose, ignore_next_collision;
 } HookRun;
 
 /* Six deliberately small, hand-authored courses. Coordinates are watch pixels. */
@@ -132,6 +132,13 @@ static i32 mul_q15(i32 value, i32 fraction) {
     i32 remainder = value % 32768;
     return whole * fraction + remainder * fraction / 32768;
 }
+
+static i32 mul_div_i32(i32 value, i32 multiplier, i32 divisor) {
+    i32 whole = value / divisor;
+    i32 remainder = value % divisor;
+    return whole * multiplier + (remainder * multiplier) / divisor;
+}
+
 static i32 clamp_i32(i32 v, i32 lo, i32 hi) {
     if (v < lo) return lo;
     if (v > hi) return hi;
@@ -302,7 +309,7 @@ static void try_attach(HookRun *s) {
         {
             i32 tangent_q8 = mul_q15(s->vx, cos_q15(best_angle)) -
                             mul_q15(s->vy, sin_q15(best_angle));
-            s->omega_q8 = (tangent_q8 * 10430) / s->rope_radius_q8;
+            s->omega_q8 = mul_div_i32(tangent_q8, 10430, s->rope_radius_q8);
             s->omega_q8 = s->omega_q8 * 1075 / 1000;
         }
     }
@@ -314,7 +321,7 @@ static void release_hook(HookRun *s) {
     if (s->hook_index < 0) return;
     {
         i32 angle = (s->theta_q8 >> 8) & 255;
-        i32 speed_q8 = (s->rope_radius_q8 * s->omega_q8) / 10430;
+        i32 speed_q8 = mul_div_i32(s->rope_radius_q8, s->omega_q8, 10430);
         s->vx = mul_q15(speed_q8, cos_q15(angle));
         s->vy = mul_q15(-speed_q8, sin_q15(angle));
     }
@@ -354,6 +361,29 @@ static void check_platforms(HookRun *s, i32 old_x, i32 old_y) {
     }
 }
 
+static void check_swing_bumpers(HookRun *s) {
+    const LevelSpec *level = &LEVELS[s->level];
+    i32 px = s->x >> 8, py = s->y >> 8, i;
+    if (s->ignore_next_collision) return;
+    for (i = 0; i < level->platform_count; i++) {
+        const RectSpec *p = &level->platforms[i];
+        i32 closest_x = clamp_i32(px, p->x, p->x + p->w);
+        i32 closest_y = clamp_i32(py, p->y, p->y + p->h);
+        i32 dx = px - closest_x, dy = py - closest_y;
+        if (dx * dx + dy * dy <= PLAYER_RADIUS * PLAYER_RADIUS) {
+            i32 radius_px = s->rope_radius_q8 >> 8;
+            s->theta_q8 -= s->omega_q8 / 60;
+            s->omega_q8 = -(s->omega_q8 * 6 / 5);
+            if (radius_px < 1) radius_px = 1;
+            /* Match the original hooked-bumper cap of three world units/s. */
+            if (radius_px * s->omega_q8 / 10430 > SCREEN_H * 3)
+                s->omega_q8 = (SCREEN_H * 3 * 10430) / radius_px;
+            s->ignore_next_collision = 1;
+            return;
+        }
+    }
+}
+
 static int hit_hazard(HookRun *s) {
     const LevelSpec *level = &LEVELS[s->level];
     i32 px = s->x >> 8, py = s->y >> 8, i;
@@ -376,8 +406,10 @@ static void simulate_step(HookRun *s, i32 dt) {
             i32 shrink_q8 = (SCREEN_H * 3 * 256 * shrink_ms) / 10000;
             i32 minimum_q8 = (SCREEN_H * 5 * 256) / 100;
             s->rope_radius_q8 -= shrink_q8;
-            if (s->rope_radius_q8 < minimum_q8) s->rope_radius_q8 = minimum_q8;
-            s->hook_pull_ms -= shrink_ms;
+            if (s->rope_radius_q8 < minimum_q8) {
+                s->rope_radius_q8 = minimum_q8;
+                s->hook_pull_ms = 0;
+            } else s->hook_pull_ms -= shrink_ms;
         }
         angle = (s->theta_q8 >> 8) & 255;
         sn = sin_q15(angle);
@@ -393,6 +425,7 @@ static void simulate_step(HookRun *s, i32 dt) {
         cs = cos_q15(angle);
         s->x = ((i32)h->x << 8) + (s->rope_radius_q8 * sn) / 32768;
         s->y = ((i32)h->y << 8) + (s->rope_radius_q8 * cs) / 32768;
+        check_swing_bumpers(s);
         {
             i32 signed_angle = angle > 127 ? angle - 256 : angle;
             if (abs_i32(s->omega_q8) < 5215) set_player_pose(s, POSE_HOOKED0);
@@ -419,6 +452,7 @@ static void simulate_step(HookRun *s, i32 dt) {
 
 static void simulate(HookRun *s, i32 dt) {
     i32 n, base = dt / 4, remainder = dt % 4;
+    s->ignore_next_collision = 0;
     for (n = 0; n < 4 && s->phase == PHASE_PLAY; n++)
         simulate_step(s, base + (n < remainder ? 1 : 0));
 }
