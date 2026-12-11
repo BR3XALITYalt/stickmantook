@@ -26,6 +26,7 @@ typedef short i16;
 #define TIMER_PERIOD 33
 #define HOOKRUN_IMG_SET_ZOOM(o,z) F(0x2c290f4c, void, (lv_obj_t *, u16))(o, z)
 #define HOOKRUN_IMG_SET_PIVOT(o,x,y) F(0x2c290e60, void, (lv_obj_t *, i32, i32))(o, x, y)
+#define HOOKRUN_IMG_SET_ANGLE(o,a) F(0x2c290d68, void, (lv_obj_t *, u16))(o, (u16)(a))
 #define PHASE_PLAY 0
 #define PHASE_WON 1
 #define PHASE_FAILED 2
@@ -212,11 +213,6 @@ static void generate_level(HookRun *s) {
     level->goal_x = (i16)(offset + finish->finish_x);
     level->background_id = (u8)(random_next(s) & 1u);
 }
-static lv_obj_t *make_decor(lv_obj_t *parent, i32 x, i32 y, i32 w, i32 h, i32 radius, u16 color) {
-    lv_obj_t *o = mk_box(parent, x, y, w, h, radius, color);
-    lv_obj_clear_flag(o, FL_CLICKABLE);
-    return o;
-}
 static void show_box(lv_obj_t *o, i32 x, i32 y, i32 w, i32 h) {
     lv_obj_clear_flag(o, FL_HIDDEN);
     lv_obj_set_size(o, w, h);
@@ -356,7 +352,8 @@ static void try_attach(HookRun *s) {
             best_index = i;
         }
     }
-    if (best_index < 0 || best_distance_sq < 1) return;
+    if (best_index < 0) return;
+    if (best_distance_sq < 1) best_distance_sq = 1;
     {
         i32 dx = px - level->hooks[best_index].x;
         i32 dy = py - level->hooks[best_index].y;
@@ -462,6 +459,7 @@ static void check_platforms(HookRun *s) {
         }
         bumper_to_world(p, lx, ly, &wx, &wy);
         s->x = wx << 8;
+        set_player_pose(s, POSE_BALL);
         s->y = wy << 8;
         return;
     }
