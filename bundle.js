@@ -29247,7 +29247,23 @@
             }, {
                 key: "updateCamera",
                 value: function(t) {
-                    if (window.__stickmanHookMods && window.__stickmanHookMods.showWholeMap && this.stickman) {
+                    var mods = window.__stickmanHookMods;
+                    if (mods && mods.drawHitboxes) {
+                        if (mods.hitboxDebug) mods.drawHitboxes(this);
+                        else if (mods.clearHitboxes) mods.clearHitboxes();
+                    }
+                    if (mods && mods.flyCameraEnabled) {
+                        if (!this._flyCameraWasActive) {
+                            mods.flyCameraZoom = this.zoom;
+                            this._flyCameraWasActive = !0;
+                        }
+                        this.zoom = Math.max(.2, Math.min(4, Number(mods.flyCameraZoom) || this.zoom));
+                        this.container.x += (Number(mods.flyCameraMoveX) || 0) * t;
+                        this.container.y += (Number(mods.flyCameraMoveY) || 0) * t;
+                        return;
+                    }
+                    this._flyCameraWasActive = !1;
+                    if (mods && mods.showWholeMap && this.stickman) {
                         // Measure the actual rendered level contents so hooks, platforms,
                         // obstacles, the player, and other scene assets all fit in view.
                         var mapBounds = this.container.getLocalBounds(),
@@ -29266,7 +29282,9 @@
                         this._wholeMapWasActive = !1;
                     }
                     if (window.__stickmanHookMods && window.__stickmanHookMods.trackStickmanCamera && this.stickman) {
-                        var followEase = Math.min(1, t * 8),
+                        var smoothing = Math.max(0, Math.min(20, Number(window.__stickmanHookMods.cameraSmoothing) || 0)),
+                            followRate = 8 / (1 + smoothing * .5),
+                            followEase = 1 - Math.exp(-followRate * t),
                             targetCameraX = this.ratio / 2 - this.stickman.x * this._zoom,
                             targetCameraY = .5 - this.stickman.y * this._zoom;
                         this.container.x += (targetCameraX - this.container.x) * followEase;
