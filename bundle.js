@@ -29247,6 +29247,16 @@
             }, {
                 key: "updateCamera",
                 value: function(t) {
+                    if (window.__stickmanHookMods && window.__stickmanHookMods.showWholeMap && this.stickman) {
+                        var mapWidth = Math.max(1, this.finishLine.x + .2),
+                            mapHeight = 1.2,
+                            mapZoom = Math.min(1, this.ratio / mapWidth, 1 / mapHeight);
+                        this.zoom = mapZoom;
+                        this.container.x = this.ratio / 2 - mapWidth / 2 * mapZoom;
+                        this.container.y = .5 - mapHeight / 2 * mapZoom;
+                        return;
+                    }
+                    if (this.zoom !== 1) this.zoom = 1;
                     if (window.__stickmanHookMods && window.__stickmanHookMods.trackStickmanCamera && this.stickman) {
                         var followEase = Math.min(1, t * 8),
                             targetCameraX = this.ratio / 2 - this.stickman.x * this._zoom,
