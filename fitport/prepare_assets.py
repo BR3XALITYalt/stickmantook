@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import re
+from io import BytesIO
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +81,95 @@ def format_array(name: str, payload: bytes) -> str:
     return f"static const u8 {name}_DATA[] __attribute__((aligned(4))) = {{\n" + "\n".join(rows) + "\n};\n"
 
 
+
+WEBPACK_ASSET_MODULES = {
+    "BACKGROUND": 54,
+    "HOOK": 57,
+    "HOOK_NEAR": 58,
+    "HOOK_ACTIVE": 59,
+    "FINISH_LINE": 60,
+}
+
+
+def _skip_quoted(source: str, offset: int, quote: str) -> int:
+    offset += 1
+    while offset < len(source):
+        if source[offset] == "\\":
+            offset += 2
+            continue
+        if source[offset] == quote:
+            return offset + 1
+        offset += 1
+    return offset
+
+
+def _skip_comment(source: str, offset: int) -> int:
+    if source.startswith("//", offset):
+        end = source.find("\n", offset + 2)
+        return len(source) if end < 0 else end + 1
+    if source.startswith("/*", offset):
+        end = source.find("*/", offset + 2)
+        return len(source) if end < 0 else end + 2
+    return offset
+
+
+def _webpack_module(source: str, module_id: int) -> str:
+    marker = source.find("}([")
+    if marker < 0:
+        raise ValueError("Could not locate webpack module table")
+    offset = marker + 3
+    current = 0
+    while offset < len(source):
+        while offset < len(source) and (source[offset].isspace() or source[offset] == ","):
+            offset += 1
+        if not source.startswith("function", offset):
+            break
+        body = source.find("{", offset)
+        if body < 0:
+            break
+        depth = 1
+        cursor = body + 1
+        while cursor < len(source) and depth:
+            char = source[cursor]
+            if char in ("'", '"') or ord(char) == 96:
+                cursor = _skip_quoted(source, cursor, char)
+                continue
+            if char == "/" and cursor + 1 < len(source) and source[cursor + 1] in ("/", "*"):
+                cursor = _skip_comment(source, cursor)
+                continue
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+            cursor += 1
+        if current == module_id:
+            return source[offset:cursor]
+        offset = cursor
+        current += 1
+    raise ValueError(f"Webpack module {module_id} was not found")
+
+
+def _load_bundle_image(bundle: str, module_id: int) -> Image.Image:
+    module = _webpack_module(bundle, module_id)
+    match = re.search(r"""t\.exports\s*=\s*["'](data:image/[^"']+)["']""", module)
+    if not match:
+        raise ValueError(f"Webpack module {module_id} did not contain an embedded image")
+    raw = base64.b64decode(match.group(1).split(",", 1)[1])
+    with Image.open(BytesIO(raw)) as source:
+        return source.convert("RGBA")
+
+
+def _score_glyph(character: str, font_path: Path) -> Image.Image:
+    canvas = Image.new("RGBA", (12, 18), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    font = ImageFont.truetype(str(font_path), 16)
+    bounds = draw.textbbox((0, 0), character, font=font, stroke_width=1)
+    x = (12 - (bounds[2] - bounds[0])) // 2 - bounds[0]
+    y = (18 - (bounds[3] - bounds[1])) // 2 - bounds[1]
+    draw.text((x, y), character, font=font, fill=(255, 255, 255, 255),
+              stroke_width=1, stroke_fill=(20, 25, 35, 255))
+    return canvas
+
 def main(output: Path) -> None:
     atlas = load_rgba("3e903b257d861f09cba9b42a601309c2-CHAR_Classic.png")
     if atlas.size != (1024, 1024):
@@ -95,6 +187,25 @@ def main(output: Path) -> None:
     finish_atlas = load_rgba("50a9bb3e272fc5be76bc8968f704e959-FinishPlatform.png")
     finish = finish_atlas.crop((1, 1, 402, 91))
     images.append(("HOOKRUN_FINISH", fit_canvas(finish, 84, 20, margin=0)))
+
+    bundle = (ROOT / "bundle.js").read_text(encoding="utf-8")
+    for name, module_id in WEBPACK_ASSET_MODULES.items():
+        original = _load_bundle_image(bundle, module_id)
+        if name == "BACKGROUND":
+            image = ImageOps.fit(original, (80, 112), method=Image.Resampling.LANCZOS)
+        elif name == "FINISH_LINE":
+            image = ImageOps.fit(original, (8, 128), method=Image.Resampling.LANCZOS)
+        else:
+            image = fit_canvas(original, 28, 28, margin=0)
+        images.append((f"HOOKRUN_{name}", image))
+
+    score_font = ROOT / "fonts" / "JUNEGULL.ttf"
+    if not score_font.is_file():
+        raise FileNotFoundError(f"Missing original score font: {score_font}")
+    for character in "0123456789%":
+        key = "PERCENT" if character == "%" else character
+        images.append((f"HOOKRUN_SCORE_{key}", _score_glyph(character, score_font)))
+
 
     chunks = [
         "/* Generated compact LVGL 8 INDEXED_4BIT images. */",
